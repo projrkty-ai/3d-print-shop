@@ -21,7 +21,7 @@ function product(): Product {
         { id: 2, name: 'Lid plate', objectCount: 2, parts: [shared, lid] },
         { id: 3, name: 'Not included', objectCount: 1, parts: [] },
       ],
-      plate: 1, selectedPlates: [1, 2],
+      selectedPlates: [1, 2],
     },
   };
 }
@@ -32,14 +32,6 @@ describe('independent plate customization', () => {
     expect(Object.keys(customization.plates ?? {})).toEqual(['1', '2']);
     expect(customization.plates?.['1']).not.toBe(customization.plates?.['2']);
     expect(customization.plates?.['1']?.partColors).not.toBe(customization.plates?.['2']?.partColors);
-  });
-
-  it('inherits legacy shared choices without losing text, colors or texture', () => {
-    const p = product();
-    const legacy = { ...defaultSurfaceCustomization(p), dimensions: p.model, partColors: { shared: 'gold' }, engravingText: 'Legacy' };
-    const normalized = normalizeCustomization(p, legacy);
-    expect(normalized.plates?.['1']).toMatchObject({ partColors: { shared: 'gold' }, engravingText: 'Legacy' });
-    expect(normalized.plates?.['2']).toMatchObject({ partColors: { shared: 'gold' }, engravingText: 'Legacy' });
   });
 
   it('retains different choices for the same painted part on different plates', () => {

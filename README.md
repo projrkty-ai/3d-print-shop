@@ -1,4 +1,4 @@
-# PrintForge: three independent applications
+# PrintForge: three applications
 
 | Application | Directory | Development URL |
 |---|---|---|
@@ -6,13 +6,14 @@
 | Customer storefront | [frontend-client](frontend-client/) | http://localhost:5173 |
 | Administration | [frontend-admin](frontend-admin/) | http://localhost:5174 |
 
-Each directory is a standalone project with its own package manifest, lockfile,
-dependencies, environment configuration, source code and tests. There is no root npm
-project, workspace, shared package, symlink, cross-application import or shared build.
-An application directory can be copied to a separate repository and installed on its own.
-The applications communicate only over HTTP; the two frontends never import backend
-source or each other's code. Similar types, validation and 3D helpers are independent
-copies and must be maintained separately when changing the HTTP contract.
+Each application has its own package manifest, lockfile, dependencies, environment
+configuration and tests. Common source lives in [shared](shared/): `domain/` contains
+code used by the backend and both frontends, and `frontend/` contains browser-only code
+used by both frontends. Local re-exports preserve existing import paths; frontend shared
+modules use the `@app` alias for application-specific localization and services.
+There is no root npm project or shared build step. Keep `shared/` alongside the
+applications when installing, building or running them. The deployed applications
+communicate over HTTP; checkout pricing and validation remain authoritative on the server.
 
 ## Start locally
 
@@ -48,7 +49,7 @@ Existing MongoDB data, customer cart and per-product browser drafts keep their p
 formats. To retain browser drafts, continue hosting the shop at its existing origin.
 The backend's Compose project name retains the original development MongoDB volume.
 
-## Build and test independently
+## Build and test
 
 Inside **each** application directory:
 
@@ -57,15 +58,16 @@ npm test
 npm run build
 ```
 
-The backend build type-checks its standalone TypeScript server; production starts with
+The backend build type-checks its TypeScript server and shared domain source; production starts with
 `npm start`. Each frontend build creates its own `dist/`; `npm run preview` serves a
 local preview (customer port 4173, admin port 4174).
 
 ## Deploy separately
 
-- Deploy the backend as a Node application with MongoDB; it serves `/api` and its own
+- Deploy the backend together with `shared/domain/`, preserving their relative paths, as
+  a Node application with MongoDB; it serves `/api` and its own
   demo assets under `/models`, never an HTML frontend.
-- Build each frontend with `VITE_API_URL=https://api.example.com/api` and host its
+- Build each frontend with `shared/` available and `VITE_API_URL=https://api.example.com/api`, and host its
   `dist/` independently, rewriting non-file routes to that frontend's `index.html`.
 - Set the backend's `CORS_ORIGINS` to the exact storefront and admin origins, separated
   by commas, without paths or trailing slashes.

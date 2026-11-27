@@ -29,14 +29,6 @@ export async function ensureIndexes({ products, orders }: Collections) {
   ]);
 }
 
-/** Brings documents saved by older versions up to the current shape. */
-export async function migrateDocuments({ products }: Collections) {
-  await products.updateMany(
-    { mesh: { $type: 'object' }, 'mesh.plates': { $exists: false } },
-    { $set: { 'mesh.plates': [], 'mesh.plate': null } },
-  );
-}
-
 /** Loads the demo catalog into an empty database (or replaces all products when `reset`). */
 export async function seedProducts(collections: Collections, { reset = false } = {}): Promise<number> {
   const { products } = collections;

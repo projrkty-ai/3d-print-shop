@@ -25,7 +25,7 @@ import { validateProduct } from '../../utils/validation';
 import { LoadState } from '../../components/LoadState';
 import { NotFoundPage } from '../NotFoundPage';
 import { ModelFileCard } from './ModelFileCard';
-import { includedProductPlates, plateParts, selectedPlateIds } from '../../utils/meshPlates';
+import { includedProductPlates, plateParts } from '../../utils/meshPlates';
 import { decorationLayoutFor } from '../../utils/decorationLayout';
 import { DecorationLayoutEditor } from './DecorationLayoutEditor';
 import { LazyDescriptionEditor as DescriptionEditor } from '../../components/LazyDescriptionEditor';
@@ -198,9 +198,8 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
         sizeBytes: file.size,
         triangleCount: analysis.triangleCount,
         parts: analysis.parts.map(({ key, name, color }) => ({ key, name, fileColor: color })),
-        plates: analysis.plates.map(({ thumbnail: _thumbnail, ...plate }) => plate),
-        plate: analysis.plate,
-        ...(analysis.plate !== null && { selectedPlates: [analysis.plate] }),
+        plates: analysis.plates.map(({ thumbnail: _thumbnail, ...plate }) => ({ ...plate, parts: plate.parts ?? [] })),
+        selectedPlates: analysis.plate === null ? [] : [analysis.plate],
       },
       model: {
         widthMm: analysis.widthMm, depthMm: analysis.depthMm, heightMm: analysis.heightMm,
@@ -216,9 +215,11 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
         ? {
             ...d,
             mesh: {
-              ...d.mesh, plate: plates[0], selectedPlates: plates, triangleCount: analysis.triangleCount,
+              ...d.mesh, selectedPlates: plates, triangleCount: analysis.triangleCount,
               plates: analysis.plates.map(({ thumbnail: _thumbnail, ...plate }) => ({
-                ...plate, decorationLayout: d.mesh?.plates.find((old) => old.id === plate.id)?.decorationLayout,
+                ...plate,
+                parts: plate.parts ?? [],
+                decorationLayout: d.mesh?.plates.find((old) => old.id === plate.id)?.decorationLayout,
               })),
               parts: analysis.parts.map(({ key, name, color }) => ({
                 key, name: d.mesh?.parts.find((part) => part.key === key)?.name ?? name, fileColor: color,
@@ -697,11 +698,11 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
                   textureDataUrl={draft.texture.enabled && showSampleTexture ? SAMPLE_TEXTURE : null}
                   decorationLayout={layout}
                   meshUrl={draft.mesh?.url}
-                  meshPlate={layoutPlate?.id ?? draft.mesh?.plate}
+                  meshPlate={layoutPlate?.id ?? draft.mesh?.selectedPlates[0]}
                   className="preview--compact"
                 />
-                {draft.mesh && selectedPlateIds(draft.mesh).length > 1 && (
-                  <p className="muted">{t("Showing one plate for placement editing. The base price includes all")} {selectedPlateIds(draft.mesh).length} {t("selected plates.")}</p>
+                {draft.mesh && draft.mesh.selectedPlates.length > 1 && (
+                  <p className="muted">{t("Showing one plate for placement editing. The base price includes all")} {draft.mesh.selectedPlates.length} {t("selected plates.")}</p>
                 )}
                 {previewParts.length > 0 ? (
                   <p className="muted">{t("Showing the colors from the model file, as customers first see them.")}</p>

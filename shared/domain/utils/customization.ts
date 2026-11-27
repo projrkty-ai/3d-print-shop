@@ -1,0 +1,143 @@
+import type { AppearanceSummary, CartItem, Customization, Dimensions, MeshPart, Product, SurfaceCustomization } from '../types';
+import { AXES, baseDimensions } from './sizing';
+import { includedProductPlates, plateParts } from './meshPlates';
+import { normalizeEngravingText } from './engraving';
+
+export function defaultSurfaceCustomization(product: Product): SurfaceCustomization {
+  return {
+    colorId: product.colors[0]?.id ?? '',
+    // Every part starts in the color the designer gave it in the file.
+    partColors: {},
+    engravingText: '',
+    engravingFont: product.engraving.fonts[0] ?? 'Arial',
+    engravingColorId: null,
+    textureDataUrl: null,
+  };
+}
+
+export function defaultCustomization(product: Product): Customization {
+  const plates = includedProductPlates(product);
+  return {
+    ...defaultSurfaceCustomization(product),
+    dimensions: baseDimensions(product.model),
+    plates: Object.fromEntries(plates.map((plate) => [plate.id, defaultSurfaceCustomization(product)])),
+  };
+}
+
+const isDimensions = (value: unknown): value is Dimensions =>
+  typeof value === 'object' && value !== null && AXES.every((axis) => typeof (value as Dimensions)[axis] === 'number');
+
+/**
+ * Repairs choices that no longer match the product (e.g. an admin removed a color
+ * while a customer had it selected) and drops options the product doesn't offer.
+ * Dimensions are kept as typed — they are validated separately so the customer sees why.
+ */
+function normalizeSurface(product: Product, c: SurfaceCustomization, parts: MeshPart[]): SurfaceCustomization {
+  const fallback = defaultSurfaceCustomization(product);
+  return {
+    colorId: product.colors.some((col) => col.id === c.colorId) ? c.colorId : fallback.colorId,
+    // Keep only choices for parts that still exist, with colors that are still offered.
+    partColors: Object.fromEntries(
+      parts.flatMap((part) => {
+        const colorId = c.partColors?.[part.key];
+        return colorId && product.colors.some((col) => col.id === colorId) ? [[part.key, colorId]] : [];
+      }),
+    ),
+    engravingText: product.engraving.enabled ? c.engravingText : '',
+    engravingFont: product.engraving.fonts.includes(c.engravingFont) ? c.engravingFont : fallback.engravingFont,
+    engravingColorId:
+      product.engraving.enabled &&
+      product.engraving.colorChoice &&
+      product.colors.some((col) => col.id === c.engravingColorId)
+        ? c.engravingColorId
+        : null,
+    textureDataUrl: product.texture.enabled ? c.textureDataUrl : null,
+  };
+}
+
+export function normalizeCustomization(product: Product, c: Customization): Customization {
+  const plates = includedProductPlates(product);
+  return {
+    ...normalizeSurface(product, c, product.mesh?.parts ?? []),
+    dimensions: isDimensions(c.dimensions) ? c.dimensions : baseDimensions(product.model),
+    plates: Object.fromEntries(plates.map((plate) => [
+      plate.id,
+      normalizeSurface(product, c.plates[plate.id] ?? defaultSurfaceCustomization(product), plateParts(product, plate)),
+    ])),
+  };
+}
+
+export function patchCustomizationSurface(
+  product: Product,
+  customization: Customization,
+  plateId: number | null,
+  patch: Partial<SurfaceCustomization>,
+): Customization {
+  const normalized = normalizeCustomization(product, customization);
+  if (plateId === null) return { ...normalized, ...patch };
+  const key = String(plateId);
+  const current = normalized.plates[key];
+  if (!current) return normalized;
+  return {
+    ...normalized,
+    plates: { ...normalized.plates, [key]: { ...current, ...patch } },
+  };
+}
+
+export function customizationSurfaces(product: Product, c: Customization) {
+  const plates = includedProductPlates(product);
+  return plates.length > 0
+    ? plates.map((plate) => ({ plate, choices: c.plates[plate.id], parts: plateParts(product, plate) }))
+    : [{ plate: null, choices: c, parts: product.mesh?.parts ?? [] }];
+}
+
+export type ConfiguredItem = Pick<
+  CartItem,
+  'customization' | 'colorName' | 'colorHex' | 'parts' | 'plates' | 'engravingColor' | 'decorationLayout'
+>;
+
+export interface ConfiguredItemSurface {
+  plate: NonNullable<CartItem['plates']>[number] | null;
+  appearance: AppearanceSummary;
+  choices: SurfaceCustomization;
+  textureDataUrl: string | null;
+}
+
+/** Resolves the customer-selected appearance and choices for every displayed surface. */
+export function configuredItemSurfaces(item: ConfiguredItem): ConfiguredItemSurface[] {
+  const rootAppearance: AppearanceSummary = {
+    colorName: item.colorName,
+    colorHex: item.colorHex,
+    engravingColor: item.engravingColor,
+    parts: item.parts,
+    decorationLayout: item.decorationLayout,
+  };
+  const plates = item.plates?.length ? item.plates : [];
+  if (plates.length > 0) {
+    return plates.map((plate) => {
+      const choices = item.customization.plates[String(plate.id)];
+      return {
+        plate,
+        appearance: plate.appearance ?? rootAppearance,
+        choices,
+        textureDataUrl: choices.textureDataUrl,
+      };
+    });
+  }
+  return [{
+    plate: null,
+    appearance: rootAppearance,
+    choices: item.customization,
+    textureDataUrl: item.customization.textureDataUrl,
+  }];
+}
+
+export function normalizeCustomizationText(c: Customization): Customization {
+  return {
+    ...c,
+    engravingText: normalizeEngravingText(c.engravingText),
+    plates: Object.fromEntries(Object.entries(c.plates).map(([id, choices]) => [
+      id, { ...choices, engravingText: normalizeEngravingText(choices.engravingText) },
+    ])),
+  };
+}

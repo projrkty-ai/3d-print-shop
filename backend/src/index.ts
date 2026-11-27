@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { createApp } from './app';
-import { connect, ensureIndexes, migrateDocuments, openDatabase, seedProducts } from './db';
+import { connect, ensureIndexes, openDatabase, seedProducts } from './db';
 
 const production = process.env.NODE_ENV === 'production';
 const port = Number(process.env.PORT ?? 3001);
@@ -22,7 +22,6 @@ const { client, db } = await connect(mongoUri).catch((err: unknown) => {
 });
 const collections = openDatabase(db);
 await ensureIndexes(collections);
-await migrateDocuments(collections);
 const seeded = await seedProducts(collections);
 if (seeded > 0) console.log(`Seeded ${seeded} demo products.`);
 

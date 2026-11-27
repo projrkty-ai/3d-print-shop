@@ -50,15 +50,15 @@ describe('product list thumbnails', () => {
     expect(container.querySelector('canvas')).toBeNull();
     expect(container.querySelector('svg')).toBeNull();
     expect(modelThumbnail).toHaveBeenCalledWith({
-      url: product.mesh?.url, plate: null, plates: undefined, color: product.colors[0].hex,
+      url: product.mesh?.url, plates: [], color: product.colors[0].hex,
     });
   });
 
   it('passes the selected plate set and regenerates when the model or color changes', async () => {
     if (!product.mesh) throw new Error('Missing fixture model.');
-    product.mesh = { ...product.mesh, plate: 2, selectedPlates: [2, 3] };
+    product.mesh = { ...product.mesh, selectedPlates: [2, 3] };
     await renderProduct();
-    expect(modelThumbnail).toHaveBeenLastCalledWith(expect.objectContaining({ plate: 2, plates: [2, 3] }));
+    expect(modelThumbnail).toHaveBeenLastCalledWith(expect.objectContaining({ plates: [2, 3] }));
     product = { ...product, mesh: { ...product.mesh, url: '/models/replacement.3mf' } };
     await renderProduct();
     expect(modelThumbnail).toHaveBeenLastCalledWith(expect.objectContaining({ url: '/models/replacement.3mf' }));

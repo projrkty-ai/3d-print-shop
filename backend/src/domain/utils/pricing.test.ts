@@ -61,6 +61,7 @@ describe('calculatePrice', () => {
       engravingFont: 'Georgia',
       engravingColorId: null,
       textureDataUrl: 'data:image/jpeg;base64,xyz',
+      plates: {},
     };
     const { lines, unitPrice } = calculatePrice(product, c);
     expect(unitPrice).toBe(32 + 3 + 5 + 7);
@@ -111,7 +112,7 @@ describe('multi-color models', () => {
         { key: 'rim', name: 'Rim', fileColor: '#c9a227' },
       ],
       plates: [],
-      plate: null,
+      selectedPlates: [],
     },
   });
   const original = dims(110, 110, 200);
@@ -220,7 +221,7 @@ describe('engraving text color', () => {
       triangleCount: 1,
       parts: [{ key: 'base', name: 'Base', fileColor: '#000000' }],
       plates: [],
-      plate: null,
+      selectedPlates: [],
     };
     expect(calculatePrice(product, c).lines).toContainEqual({ label: 'Color: Silk Gold', amount: 3, note: 'Base, Engraving' });
   });

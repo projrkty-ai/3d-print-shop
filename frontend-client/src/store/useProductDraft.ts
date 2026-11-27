@@ -39,9 +39,7 @@ function isProductDraft(value: unknown): value is ProductDraft {
     ['widthMm', 'depthMm', 'heightMm'].every((axis) =>
       dimensions[axis] === null || (typeof dimensions[axis] === 'number' && Number.isFinite(dimensions[axis])),
     ) &&
-    (customization.plates === undefined || (
-      isRecord(customization.plates) && Object.values(customization.plates).every(isSurface)
-    )) &&
+    isRecord(customization.plates) && Object.values(customization.plates).every(isSurface) &&
     typeof value.quantity === 'number' && Number.isInteger(value.quantity) && value.quantity >= 1 && value.quantity <= MAX_QUANTITY;
 }
 

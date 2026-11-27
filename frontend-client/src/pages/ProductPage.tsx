@@ -9,7 +9,7 @@ import { useCart } from '../store/CartContext';
 import { useProducts } from '../store/ProductsContext';
 import { useProductDraft } from '../store/useProductDraft';
 import type { Customization, Product, SurfaceCustomization } from '../types';
-import { customizationSurfaces, normalizeCustomization, normalizeCustomizationText } from '../utils/customization';
+import { customizationSurfaces, normalizeCustomization, normalizeCustomizationText, patchCustomizationSurface } from '../utils/customization';
 import { summarizeConfiguration } from '../utils/orderLines';
 import { calculatePrice, engravingColor, formatPrice, sizePrice } from '../utils/pricing';
 import { formatDimensions, nearestPrintable, previewScale, roundMm, validateDimensions } from '../utils/sizing';
@@ -67,10 +67,7 @@ function ProductConfigurator({ product }: { product: Product }) {
   };
 
   function updatePlate(id: number, patch: Partial<SurfaceCustomization>) {
-    setDraft((previous) => {
-      const current = normalizeCustomization(product, previous);
-      return { ...previous, plates: { ...current.plates, [id]: { ...(current.plates?.[id] ?? current), ...patch } } };
-    });
+    setDraft((previous) => patchCustomizationSurface(product, previous, id, patch));
     setAdded(false);
   }
 
@@ -109,7 +106,6 @@ function ProductConfigurator({ product }: { product: Product }) {
         {includedPlates.length === 0 ? <ProductPreview
           shape={product.shape}
           meshUrl={product.mesh?.url}
-          meshPlate={product.mesh?.plate}
           meshPlates={product.mesh?.selectedPlates}
           partColors={Object.fromEntries(partChoices.map(({ part, colorHex }) => [part.key, colorHex]))}
           color={color.hex}

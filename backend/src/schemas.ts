@@ -59,23 +59,20 @@ const productFields = {
       sizeBytes: z.number().int().nonnegative(),
       triangleCount: z.number().int().nonnegative(),
       parts: z.array(meshPart).max(16),
-      // Defaults keep products saved before plate support valid.
       plates: z
         .array(z.object({
           id: z.number().int(),
           name: shortText(120),
           objectCount: z.number().int().nonnegative(),
-          parts: z.array(meshPart).max(16).optional(),
+          parts: z.array(meshPart).max(16),
           decorationLayout: decorationLayout.optional(),
           model: z.object({
             widthMm: z.number().positive(), depthMm: z.number().positive(), heightMm: z.number().positive(),
             volumeCm3: z.number().nonnegative(),
           }).optional(),
         }))
-        .max(200)
-        .default([]),
-      plate: z.number().int().nullable().default(null),
-      selectedPlates: z.array(z.number().int()).min(1).max(200).optional(),
+        .max(200),
+      selectedPlates: z.array(z.number().int()).max(200),
     })
     .nullable(),
   published: z.boolean(),
@@ -120,7 +117,7 @@ const customization = surfaceCustomization.extend({
   dimensions: z.object({ widthMm: z.number(), depthMm: z.number(), heightMm: z.number() }),
   plates: z.record(z.string().regex(/^-?\d+$/), surfaceCustomization).refine(
     (plates) => Object.keys(plates).length <= 200, t('plateLimit'),
-  ).optional(),
+  ),
 }) satisfies z.ZodType<Customization>;
 
 const required = (message: string, max: number) => z.string().trim().min(1, message).max(max);

@@ -5,16 +5,14 @@
 This file applies to the entire backend application. Read [README.md](README.md) for
 setup and HTTP endpoints, and [package.json](package.json) before choosing commands.
 
-- This is a standalone Node 22+ application: TypeScript ESM, Express 5, MongoDB 7 driver,
+- This is a Node 22+ application: TypeScript ESM, Express 5, MongoDB 7 driver,
   Zod 4, Vitest and Supertest. MongoDB server versions are configured separately.
-- Keep source, domain rules, tests, dependencies and assets inside this application.
-  Do not introduce imports from either frontend, shared packages, workspace dependencies,
-  symlinks or a root build requirement. Intentional copies of domain logic are not an
-  invitation to extract a cross-application library.
+- Shared types, constants and domain helpers live in `../shared/domain/`; keep backend
+  dependencies, tests, assets and server-specific domain rules in this application.
+  Do not import frontend application source or introduce a root build requirement.
 - The integration boundary is HTTP/JSON. For a contract change, identify affected
   consumers, preserve backward compatibility where possible, and explicitly report any
-  required frontend updates. If the task includes multiple applications, change their
-  local implementations separately and validate each.
+  required frontend updates. Validate each affected application.
 - Serve API endpoints and model assets, never storefront or administrator HTML.
 
 ## Commands and environment
@@ -52,7 +50,7 @@ exercise Polish and invalid configuration.
 
 | Concern | Entry points |
 |---|---|
-| Startup, indexes, migrations, graceful shutdown | [src/index.ts](src/index.ts), [src/db.ts](src/db.ts) |
+| Startup, indexes, graceful shutdown | [src/index.ts](src/index.ts), [src/db.ts](src/db.ts) |
 | App assembly, CORS, limits, static models | [src/app.ts](src/app.ts) |
 | Admin authorization | [src/auth.ts](src/auth.ts) |
 | HTTP input shape and response errors | [src/schemas.ts](src/schemas.ts), [src/http.ts](src/http.ts) |
@@ -85,9 +83,7 @@ rules instead of creating a second pricing or normalization path.
   extent per axis, not side-by-side display width. One scale applies to every plate.
   Quantity counts sets. Engraving, colored engraving and texture fees apply once per set;
   premium filament applies once per filament ID across bodies and lettering.
-- Preserve legacy `mesh.plate`, absent `selectedPlates`, and root customization fallback
-  when per-plate appearances are absent. New explicit selections must be nonempty,
-  distinct and reference real plates.
+- Plate selections must be nonempty for project files, distinct and reference real plates.
 - Keep measurements in mm and volume in cm3; reuse sizing helpers and existing cent
   rounding. Current dimension bounds are 5-270 mm, quantity 1-20; use constants rather
   than scattering these values.
@@ -105,8 +101,8 @@ rules instead of creating a second pricing or normalization path.
   detected PNG/JPEG/WebP/GIF MIME types. No SVG/video uploads. These public images persist
   immediately and are retained on cancel/removal/deletion because references may be shared.
 - Replaced uploads get new immutable URLs. Duplicated products may share a file: use
-  reference-aware cleanup, not unconditional deletion. Preserve stored relative URLs
-  and idempotent migrations; never reseed a populated catalog as an incidental fix.
+  reference-aware cleanup, not unconditional deletion. Preserve stored relative URLs;
+  never reseed a populated catalog as an incidental fix.
 
 ## Implementation and verification
 

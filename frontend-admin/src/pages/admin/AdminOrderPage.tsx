@@ -5,6 +5,7 @@ import { api, ApiError } from '../../api/client';
 import { ConfigurationDetails, ItemSwatch } from '../../components/ConfiguredItem';
 import { LoadState } from '../../components/LoadState';
 import { ORDER_STATUSES, type Order, type OrderStatus } from '../../types';
+import { configuredItemSurfaces } from '../../utils/customization';
 import { formatPrice } from '../../utils/pricing';
 import { formatDateTime, OrderStatusBadge, STATUS_LABELS } from './orderDisplay';
 import { useAdminData } from './useAdminData';
@@ -93,21 +94,19 @@ function OrderDetails({ order, onSaved }: { order: Order; onSaved: (order: Order
                     {item.productName}
                   </Link>
                   <ConfigurationDetails item={item} />
-                  {!item.customization.plates && item.customization.textureDataUrl && (
-                    <figure className="order-item__texture">
-                      <img src={item.customization.textureDataUrl} alt={t("Texture uploaded for {0}", item.productName)} />
-                      <figcaption className="muted">{t("Customer's texture picture")}</figcaption>
+                  {configuredItemSurfaces(item).map(({ plate, textureDataUrl }) => textureDataUrl ? (
+                    <figure key={plate?.id ?? 'root'} className="order-item__texture">
+                      <img
+                        src={textureDataUrl}
+                        alt={plate
+                          ? t("Texture uploaded for {0}, {1}", item.productName, plate.name)
+                          : t("Texture uploaded for {0}", item.productName)}
+                      />
+                      <figcaption className="muted">
+                        {plate ? `${plate.name} ${t("— customer's texture picture")}` : t("Customer's texture picture")}
+                      </figcaption>
                     </figure>
-                  )}
-                  {item.plates?.map((plate) => {
-                    const texture = item.customization.plates?.[plate.id]?.textureDataUrl;
-                    return texture ? (
-                      <figure key={plate.id} className="order-item__texture">
-                        <img src={texture} alt={t("Texture uploaded for {0}, {1}", item.productName, plate.name)} />
-                        <figcaption className="muted">{plate.name} {t("— customer's texture picture")}</figcaption>
-                      </figure>
-                    ) : null;
-                  })}
+                  ) : null)}
                   <details className="order-item__prices">
                     <summary>{t("Price breakdown")}</summary>
                     <table className="summary__lines">

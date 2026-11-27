@@ -1,8 +1,9 @@
 # PrintForge backend
 
-Standalone Express/MongoDB application. No React, Three.js, frontend source imports or
-HTML hosting. All domain types, pricing and validation belong to this application in
-`src/domain/`; they are not linked to either frontend.
+Express/MongoDB application. No React, Three.js, frontend source imports or HTML hosting.
+Shared types, constants, pricing and domain helpers live in `../shared/domain/`; the
+backend remains authoritative by validating choices and recalculating prices from trusted
+product data. Keep `shared/domain/` alongside the backend at build and runtime.
 
 Requires Node 22+ and MongoDB.
 
@@ -16,7 +17,7 @@ npm run dev
 ```
 
 - `npm test`: API integration tests using in-memory MongoDB, plus domain unit tests.
-- `npm run build` / `npm run typecheck`: check the standalone server and tests.
+- `npm run build` / `npm run typecheck`: check the server, shared source and tests.
 - `npm start`: production server, running TypeScript with the declared `tsx` dependency.
 - `npm run db:seed`: seed an empty catalog; `npm run db:seed -- --reset` explicitly
   replaces demo products, not orders.
@@ -24,8 +25,7 @@ npm run dev
 Configuration: `MONGODB_URI`, `PORT` (3001), `ADMIN_TOKEN` and `CORS_ORIGINS` (comma-separated
 exact HTTP(S) origins). Production requires `ADMIN_TOKEN`; development generates a
 temporary key if omitted. Never expose the key in frontend build variables. The included
-Compose project retains the original development MongoDB volume. Existing products,
-GridFS models and orders require no migration beyond the existing automatic migrations.
+Compose project retains the development MongoDB volume.
 
 `APP_LANGUAGE` selects static API/validation messages, Zod's built-in messages, number
 formatting and labels in newly created order snapshots: `en` (default when unset) or
@@ -75,7 +75,7 @@ YouTube/Vimeo embeds; direct MP4/WebM links use native video controls.
 
 Optional `gallery` contains up to 50 `{ type: "image" | "video", url, alt }` entries shown
 only in the carousel. Inline description media also appear in the carousel while remaining
-in their original description positions. Both frontends own independent rendering helpers.
+in their original description positions. The frontends share some browser rendering helpers.
 
 Image uploads use `application/octet-stream`, validate the file signature and store data
 in the `mediaFiles` GridFS bucket. SVG and video uploads are rejected. Images are public,

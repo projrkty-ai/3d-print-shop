@@ -81,7 +81,7 @@ beforeEach(() => {
   product.texture = { enabled: true, price: 7 };
   product.mesh = {
     ...product.mesh!,
-    selectedPlates: [1, 2], plate: 1,
+    selectedPlates: [1, 2],
     plates: [
       { id: 1, name: 'Base', objectCount: 1, parts: [] },
       { id: 2, name: 'Lid', objectCount: 1, parts: [] },
@@ -299,8 +299,8 @@ describe('per-plate product configurator', () => {
     const item = addItem.mock.calls[0]?.[0];
     if (!item) throw new Error('The configured set was not added to the cart.');
     expect(item.unitPrice).toBe(29 + 3 + 5 + 7);
-    expect(item.customization.plates?.['1']).toMatchObject({ colorId: 'gold', engravingText: 'First plate', textureDataUrl: 'data:image/png;base64,AA==' });
-    expect(item.customization.plates?.['2']).toMatchObject({ colorId: 'red', engravingText: 'Second plate', textureDataUrl: null });
+    expect(item.customization.plates['1']).toMatchObject({ colorId: 'gold', engravingText: 'First plate', textureDataUrl: 'data:image/png;base64,AA==' });
+    expect(item.customization.plates['2']).toMatchObject({ colorId: 'red', engravingText: 'Second plate', textureDataUrl: null });
     await act(async () => root.render(<ConfigurationDetails item={item} />));
     expect(element('[aria-label="Plate configuration: Base"]').textContent).toContain('First plate');
     expect(element('[aria-label="Plate configuration: Lid"]').textContent).toContain('Second plate');

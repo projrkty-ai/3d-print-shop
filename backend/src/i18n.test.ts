@@ -137,7 +137,7 @@ describe.each(['en', 'pl'] as const)('%s localization', (language) => {
 
     product.mesh = {
       url: '/models/test.3mf', format: '3mf', fileName: 'test.3mf',
-      sizeBytes: 1, triangleCount: 1, plates: [], plate: null,
+      sizeBytes: 1, triangleCount: 1, plates: [], selectedPlates: [],
       parts: [{ key: 'body', name: 'Original Part', fileColor: '#ffffff' }],
     };
     const summary = summarizeConfiguration(product, defaultCustomization(product));

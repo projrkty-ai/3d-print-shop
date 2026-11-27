@@ -1,8 +1,9 @@
 # PrintForge administration
 
-Independent React/TypeScript/Vite application for products and orders. No customer cart,
-checkout, customer draft storage, shared package or cross-application imports are used.
-This project owns its copies of types, 3D helpers, validation and pricing display.
+React/TypeScript/Vite application for products and orders. No customer cart, checkout
+or customer draft storage is included. Common domain and browser code lives in
+`../shared/`, which must be present when building or testing; localization and
+application-specific rules remain local.
 
 ```bash
 npm ci
@@ -37,8 +38,8 @@ in this app's `src/i18n/`. English message keys are the English dictionary; `pl.
 contains the matching Polish translations. Translate static strings at their source
 (including validation, rich-editor controls, previews and accessibility labels), never
 by scanning or rewriting rendered DOM or stored rich HTML. Vite also emits the selected
-document language and page title. No localization dependency or shared application code
-is required.
+document language and page title. Shared browser code uses this application's translation
+helper through the `@app` alias.
 
 Dates, dimensions, volumes, counts and prices use `en-US` or `pl-PL`; the existing
 **USD currency is unchanged**. Number-input values, JSON field names, status/shape IDs,

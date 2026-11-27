@@ -7,9 +7,10 @@ This file applies to the whole customer frontend. Start with [README.md](README.
 
 - Standalone Node 22+ tooling; React 19, TypeScript, Vite, React Router, Three.js,
   React Three Fiber and drei. This is a client-rendered SPA, not Next.js or an RSC app.
-- Own all source, types, utilities, fixtures, dependencies and tests locally. Do not
-  import backend/admin source, create shared packages/workspaces/symlinks or require a
-  parent npm project. Similar domain code in other applications is intentionally independent.
+- Shared domain and browser source lives in `../shared/`; keep application-specific
+  source, fixtures, dependencies and tests local. Do not import backend/admin source
+  or require a parent npm project. Shared browser code uses the `@app` alias for
+  application-specific services and localization.
 - Integrate only over HTTP/JSON. Coordinate contract changes explicitly; do not assume
   changing a local interface changes the server. Backend validation/pricing is authoritative.
 - Never introduce admin routes, admin token storage/headers or product/order-management
@@ -79,9 +80,8 @@ Fixtures and seed data support tests; runtime products and model files come from
 - A product can be a complete set of selected 3MF plates. Each plate has its own filament/
   part colors, text, font, lettering color and texture; dimensions and scale are shared.
   Do not price or order the currently viewed plate in isolation.
-- Keep legacy single-plate selection and root appearance fallback for older carts.
-  Use `includedProductPlates`, `plateParts`, `customizationSurfaces` and normalization
-  rather than duplicating rules in components.
+- Use `includedProductPlates`, `plateParts`, `customizationSurfaces` and normalization
+  rather than duplicating plate rules in components.
 - Size editing is proportional to original dimensions, rounded to 0.1 mm, with 5-270 mm
   bounds. Three.js order is width/height/depth, not width/depth/height. Invalid or empty
   numeric fields remain editable: show errors, stabilize only the preview, and block

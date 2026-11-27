@@ -102,7 +102,8 @@ beforeEach(() => {
   product.texture.enabled = true;
   product.mesh = {
     url: '/model.3mf', fileName: 'model.3mf', format: '3mf', sizeBytes: 100, triangleCount: 12, parts: [],
-    plates: structuredClone(analysis.plates), selectedPlates: [1, 2], plate: 1,
+    plates: analysis.plates.map((plate) => ({ ...structuredClone(plate), parts: plate.parts ?? [] })),
+    selectedPlates: [1, 2],
   };
   container = document.createElement('div');
   document.body.append(container);

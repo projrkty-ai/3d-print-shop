@@ -1,8 +1,8 @@
 # PrintForge customer storefront
 
-Independent React/TypeScript/Vite application. No admin screens, authentication state
-or administrative API operations are included. All types, validation, pricing display,
-3D helpers and tests are local copies, not imports from another application.
+React/TypeScript/Vite application. No admin screens, authentication state or
+administrative API operations are included. Shared domain and browser source lives in
+`../shared/`; localization, application-specific rules and tests remain local.
 
 ```bash
 npm ci
@@ -12,7 +12,8 @@ npm run dev
 
 Node 22+ is required. Development runs on port **5173**. `npm test` runs this application's
 tests; `npm run build` type-checks and produces `dist/`; `npm run preview` uses port 4173.
-The backend must be running, but no backend files are required to install, test or build.
+The backend must be running for API access. Keep `../shared/` available to build or test;
+no backend source is required.
 
 ## Configuration and deployment
 

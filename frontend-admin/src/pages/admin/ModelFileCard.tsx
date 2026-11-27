@@ -5,7 +5,6 @@ import { LOCALE, MODEL_MAX_UPLOAD_BYTES } from '../../config';
 import type { MeshFile, MeshFormat } from '../../types';
 import { formatDimensions, formatVolume } from '../../utils/sizing';
 import type { MeshAnalysis } from '../../utils/mesh';
-import { selectedPlateIds } from '../../utils/meshPlates';
 
 interface Props {
   mesh: MeshFile | null;
@@ -88,7 +87,7 @@ export function ModelFileCard({
 
   async function choosePlate(plate: number) {
     if (!mesh || busy) return;
-    const current = selectedPlateIds(mesh);
+    const current = mesh.selectedPlates;
     const plates = current.includes(plate) ? current.filter((id) => id !== plate) : [...current, plate];
     if (plates.length === 0) {
       setError(t("Select at least one plate for this product."));
@@ -191,8 +190,8 @@ export function ModelFileCard({
               <button
                 key={plate.id}
                 type="button"
-                aria-pressed={selectedPlateIds(mesh).includes(plate.id)}
-                className={`plate-option ${selectedPlateIds(mesh).includes(plate.id) ? 'is-selected' : ''}`}
+                aria-pressed={mesh.selectedPlates.includes(plate.id)}
+                className={`plate-option ${mesh.selectedPlates.includes(plate.id) ? 'is-selected' : ''}`}
                 onClick={() => void choosePlate(plate.id)}
                 disabled={busy}
               >
@@ -234,7 +233,7 @@ export function ModelFileCard({
 
       {analysis && (
         <div className="banner banner--info model-analysis">
-          <p>{t("Model dimensions set from")} {mesh && selectedPlateIds(mesh).length > 1 ? t("the selected plate set (maximum per axis)") : analysis.plate !== null ? t("plate “{0}”", plateName(analysis)) : t("the file")}:{' '}
+          <p>{t("Model dimensions set from")} {mesh && mesh.selectedPlates.length > 1 ? t("the selected plate set (maximum per axis)") : analysis.plate !== null ? t("plate “{0}”", plateName(analysis)) : t("the file")}:{' '}
             <strong>{formatDimensions(analysis)}</strong>.
           </p>
           {analysis.volumeCm3 > 0 ? (

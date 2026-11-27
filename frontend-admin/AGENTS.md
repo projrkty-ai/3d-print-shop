@@ -7,12 +7,12 @@ This file applies throughout the administrator application. Read [README.md](REA
 
 - Standalone Node 22+ tooling; React 19, TypeScript, Vite, React Router, Three.js,
   React Three Fiber and drei. Keep this a client-rendered admin SPA.
-- All types, validation, preview helpers, assets and dependencies belong to this application.
-  No imports from backend/storefront source, shared packages, workspaces, symlinks or
-  parent build requirements. Duplicate domain helpers are intentional independent copies.
+- Shared domain and browser source lives in `../shared/`; application-specific rules,
+  assets and dependencies stay local. Do not import backend/storefront source or add a
+  parent build requirement. Shared browser code uses the `@app` alias for local services
+  and localization.
 - HTTP/JSON is the integration boundary. For schema/pricing changes, identify affected
-  backend/customer consumers and coordinate only the requested cross-application changes,
-  without introducing source coupling.
+  backend/customer consumers and coordinate the affected shared and local implementations.
 - No customer cart, checkout, order-submission flow or customer draft storage belongs here.
   Unpublished product previews must remain local, authenticated admin routes.
 
@@ -115,8 +115,7 @@ must never contain `ADMIN_TOKEN`; the key is entered by the administrator at sig
 - Use the max extent per axis for set dimensions and sum plate volume. Do not use
   side-by-side preview bounds as manufacturing dimensions. Quantities count complete
   sets, all plates share a scale, and fees remain once per set/filament as implemented.
-- Keep legacy `mesh.plate`, omitted `selectedPlates` and root customization fallbacks.
-  Reject an empty explicit plate set; do not silently include unselected archive objects.
+- Reject an empty plate set for project files; do not silently include unselected archive objects.
 - Text position/alignment belongs inside **Engraving**, texture center/size inside
   **Picture texture**. Their plate selectors and live preview stay synchronized. Disabling
   an option hides controls without erasing the draft's settings.

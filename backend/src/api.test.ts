@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createSeedProducts } from './domain/data/seedProducts';
 import type { Customization, Order, OrderInput, Product } from './domain/types';
 import { createApp } from './app';
-import { ensureIndexes, migrateDocuments, openDatabase, seedProducts, type Collections } from './db';
+import { ensureIndexes, openDatabase, seedProducts, type Collections } from './db';
 
 const TOKEN = 'test-admin-token';
 const admin = { Authorization: `Bearer ${TOKEN}` };
@@ -47,6 +47,7 @@ const spiralVase = (overrides: Partial<Customization> = {}): Customization => ({
   engravingFont: 'Georgia',
   engravingColorId: null,
   textureDataUrl: null,
+  plates: {},
   ...overrides,
 });
 
@@ -191,49 +192,34 @@ describe('products', () => {
     await request(app).put('/api/products/nope').set(admin).send(productBody()).expect(404);
   });
 
-  it('accepts products saved before plate support, filling in no plates', async () => {
-    const body = productBody('twisted-star-vase');
-    const { plates: _plates, plate: _plate, ...oldMesh } = body.mesh!;
-    const { body: saved } = await request(app)
-      .put('/api/products/twisted-star-vase')
-      .set(admin)
-      .send({ ...body, mesh: oldMesh })
-      .expect(200);
-    expect(saved.mesh).toMatchObject({ plates: [], plate: null });
-  });
-
-  it('stores the chosen plate of a multi-plate project', async () => {
+  it('stores the selected plates of a multi-plate project', async () => {
     const plates = [
-      { id: 1, name: 'Vase', objectCount: 1 },
-      { id: 2, name: 'Minis', objectCount: 2 },
+      { id: 1, name: 'Vase', objectCount: 1, parts: [] },
+      { id: 2, name: 'Minis', objectCount: 2, parts: [] },
     ];
     const body = productBody('twisted-star-vase');
-    const ok = await request(app).put('/api/products/twisted-star-vase').set(admin).send({ ...body, mesh: { ...body.mesh!, plates, plate: 2 } });
+    const ok = await request(app).put('/api/products/twisted-star-vase').set(admin).send({
+      ...body, mesh: { ...body.mesh!, plates, selectedPlates: [2] },
+    });
     expect(ok.status).toBe(200);
-    expect(ok.body.mesh.plate).toBe(2);
-    const bad = await request(app).put('/api/products/twisted-star-vase').set(admin).send({ ...body, mesh: { ...body.mesh!, plates, plate: 9 } });
-    expect(bad.body.details).toEqual(['Choose which plate of the project this product is.']);
-  });
-
-  it('upgrades stored products that predate plate support', async () => {
-    await db.products.updateOne({ id: 'twisted-star-vase' }, { $unset: { 'mesh.plates': '', 'mesh.plate': '' } });
-    await migrateDocuments(db);
-    const { body } = await request(app).get('/api/products/twisted-star-vase').expect(200);
-    expect(body.mesh).toMatchObject({ plates: [], plate: null });
-    expect((await request(app).get('/api/products/spiral-vase').expect(200)).body.mesh).toBeNull();
+    expect(ok.body.mesh.selectedPlates).toEqual([2]);
+    const bad = await request(app).put('/api/products/twisted-star-vase').set(admin).send({
+      ...body, mesh: { ...body.mesh!, plates, selectedPlates: [9] },
+    });
+    expect(bad.body.details).toEqual(['Choose at least one valid, distinct plate for this product.']);
   });
 
   it('persists a multi-plate set and prices and snapshots the entire set on checkout', async () => {
     const body = productBody('twisted-star-vase');
     const plates = [
-      { id: 1, name: 'First cube', objectCount: 1, model: { widthMm: 10, depthMm: 10, heightMm: 10, volumeCm3: 1 } },
-      { id: 2, name: 'Second cube', objectCount: 1, model: { widthMm: 10, depthMm: 10, heightMm: 10, volumeCm3: 1 } },
+      { id: 1, name: 'First cube', objectCount: 1, parts: [], model: { widthMm: 10, depthMm: 10, heightMm: 10, volumeCm3: 1 } },
+      { id: 2, name: 'Second cube', objectCount: 1, parts: [], model: { widthMm: 10, depthMm: 10, heightMm: 10, volumeCm3: 1 } },
     ];
     await request(app).put('/api/products/twisted-star-vase').set(admin).send({
       ...body,
       basePrice: 20, fixedFee: 4,
       model: { widthMm: 10, depthMm: 10, heightMm: 10, volumeCm3: 2 },
-      mesh: { ...body.mesh!, plates, plate: 1, selectedPlates: [1, 2] },
+      mesh: { ...body.mesh!, plates, selectedPlates: [1, 2] },
     }).expect(200);
     const saved = (await request(app).get('/api/products/twisted-star-vase').expect(200)).body as Product;
     expect(saved.mesh?.selectedPlates).toEqual([1, 2]);
@@ -244,7 +230,9 @@ describe('products', () => {
       quantity: 2,
     }])).expect(201);
     expect(order.total).toBe(12); // Two complete sets: 2 × (4 + 16 × 0.5³).
-    expect(order.items[0].plates).toEqual(plates.map(({ model: _model, ...plate }) => expect.objectContaining(plate)));
+    expect(order.items[0].plates).toEqual(
+      plates.map(({ model: _model, parts: _parts, ...plate }) => expect.objectContaining(plate)),
+    );
     expect(order.items[0].priceLines[0]).toMatchObject({
       amount: 6,
       label: expect.stringContaining('2 plates'),
@@ -252,7 +240,7 @@ describe('products', () => {
     });
     for (const selectedPlates of [[], [1, 1], [1, 99]]) {
       await request(app).put('/api/products/twisted-star-vase').set(admin).send({
-        ...body, mesh: { ...body.mesh!, plates, plate: 1, selectedPlates },
+        ...body, mesh: { ...body.mesh!, plates, selectedPlates },
       }).expect(400);
     }
   });
@@ -270,10 +258,10 @@ describe('orders', () => {
     const first = { text: { centerX: 20, centerY: 70, horizontalAlign: 'left', verticalAlign: 'top' } };
     const second = { texture: { centerX: 75, centerY: 40, width: 30, height: 25 } };
     const plates = [
-      { id: 1, name: 'Base', objectCount: 1, decorationLayout: first },
-      { id: 2, name: 'Lid', objectCount: 1, decorationLayout: second },
+      { id: 1, name: 'Base', objectCount: 1, parts: [], decorationLayout: first },
+      { id: 2, name: 'Lid', objectCount: 1, parts: [], decorationLayout: second },
     ];
-    const updated = { ...body, mesh: { ...body.mesh!, plates, plate: 1, selectedPlates: [1, 2] } };
+    const updated = { ...body, mesh: { ...body.mesh!, plates, selectedPlates: [1, 2] } };
     await request(app).put('/api/products/twisted-star-vase').set(admin).send(updated).expect(200);
     const saved = (await request(app).get('/api/products/twisted-star-vase').expect(200)).body as Product;
     expect(saved.mesh?.plates.map((plate) => plate.decorationLayout)).toEqual([first, second]);
@@ -322,7 +310,11 @@ describe('orders', () => {
     const withMesh = productBody('twisted-star-vase');
     await request(app).put('/api/products/twisted-star-vase').set(admin).send({
       ...withMesh,
-      mesh: { ...withMesh.mesh!, plate: 1, plates: [{ id: 1, name: 'Invalid', objectCount: 1, decorationLayout: invalid[0] }] },
+      mesh: {
+        ...withMesh.mesh!,
+        selectedPlates: [1],
+        plates: [{ id: 1, name: 'Invalid', objectCount: 1, parts: [], decorationLayout: invalid[0] }],
+      },
     }).expect(400);
   });
 
@@ -335,7 +327,7 @@ describe('orders', () => {
     ];
     await request(app).put('/api/products/twisted-star-vase').set(admin).send({
       ...body,
-      mesh: { ...body.mesh!, parts, plates, plate: 1, selectedPlates: [1, 2] },
+      mesh: { ...body.mesh!, parts, plates, selectedPlates: [1, 2] },
       texture: { enabled: true, price: 7 },
     }).expect(200);
     const root = spiralVase({
@@ -555,7 +547,16 @@ describe('model files', () => {
 
   it('deletes a model file once the last product using it is gone', async () => {
     const { url } = await upload();
-    const mesh = { url, format: 'stl' as const, fileName: 'my vase.stl', sizeBytes: stl.length, triangleCount: 1, parts: [] };
+    const mesh = {
+      url,
+      format: 'stl' as const,
+      fileName: 'my vase.stl',
+      sizeBytes: stl.length,
+      triangleCount: 1,
+      parts: [],
+      plates: [],
+      selectedPlates: [],
+    };
     const a = (await request(app).post('/api/products').set(admin).send({ ...productBody(), mesh }).expect(201)).body;
     const b = (await request(app).post('/api/products').set(admin).send({ ...productBody(), mesh }).expect(201)).body;
 
