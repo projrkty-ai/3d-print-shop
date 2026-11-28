@@ -62,6 +62,22 @@ function orderNumber(date: Date): string {
 }
 
 export async function createOrder(db: Collections, input: OrderInput): Promise<Order> {
+  const country = input.customer.address.country.trim().toUpperCase();
+  const postalCode = input.customer.address.postalCode.trim().toUpperCase().replace(/\s+/g, ' ');
+  const postalPatterns: Record<string, RegExp> = {
+    PL: /^\d{2}-\d{3}$/, US: /^\d{5}(?:-\d{4})?$/, GB: /^[A-Z0-9]{2,4} ?[A-Z0-9]{3}$/,
+    DE: /^\d{5}$/, FR: /^\d{5}$/, CZ: /^\d{3} ?\d{2}$/, SK: /^\d{3} ?\d{2}$/, AT: /^\d{4}$/,
+  };
+  const pattern = postalPatterns[country];
+  if (pattern && !pattern.test(postalCode)) throw new HttpError(400, t('orderProblems'), ['Invalid postal code for country']);
+  input = {
+    ...input,
+    customer: {
+      ...input.customer,
+      phone: input.customer.phone?.replace(/[().\s-]/g, '').replace(/^00/, '+'),
+      address: { ...input.customer.address, country, postalCode },
+    },
+  };
   const productIds = [...new Set(input.items.map((item) => item.productId))];
   const products = await db.products.find({ id: { $in: productIds } }, { projection: { _id: 0 } }).toArray();
   const items = priceOrderItems(input, new Map(products.map((p) => [p.id, p])));

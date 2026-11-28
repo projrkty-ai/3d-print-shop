@@ -27,8 +27,37 @@ export function productsRouter(db: Collections, { isAdmin, requireAdmin }: Admin
 
   /** Customers see published products; admins see everything. */
   router.get('/', async (req, res) => {
-    const filter = isAdmin(req) ? {} : { published: true };
-    res.json(await db.products.find(filter, withoutMongoId).sort({ createdAt: 1 }).toArray());
+    const filter: Record<string, unknown> = isAdmin(req) ? {} : { published: true };
+    if (isAdmin(req) && typeof req.query.published === 'string') {
+      if (req.query.published !== 'true' && req.query.published !== 'false') throw new HttpError(400, 'published must be true or false');
+      filter.published = req.query.published === 'true';
+    }
+    if (typeof req.query.search === 'string' && req.query.search.trim()) {
+      const escaped = req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      filter.$or = [{ name: { $regex: escaped, $options: 'i' } }, { category: { $regex: escaped, $options: 'i' } }];
+    }
+    if (typeof req.query.category === 'string' && req.query.category.trim()) filter.category = req.query.category.trim();
+    if (req.query.minPrice !== undefined || req.query.maxPrice !== undefined) {
+      const price: Record<string, number> = {};
+      if (req.query.minPrice !== undefined) price.$gte = Number(req.query.minPrice);
+      if (req.query.maxPrice !== undefined) price.$lte = Number(req.query.maxPrice);
+      if (!Number.isFinite(price.$gte ?? 0) || !Number.isFinite(price.$lte ?? 0)) throw new HttpError(400, 'Invalid price filter');
+      filter.basePrice = price;
+    }
+    if (req.query.engraving === 'true') filter['engraving.enabled'] = true;
+    if (req.query.texture === 'true') filter['texture.enabled'] = true;
+
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 100));
+    const sort: Record<string, 1 | -1> = req.query.sort === 'price-desc' ? { basePrice: -1 } : req.query.sort === 'name' ? { name: 1 } : { createdAt: 1 };
+    if (typeof req.query.cursor === 'string') {
+      // Cursor is the product id; findOne is used to place the next page deterministically.
+      const cursorProduct = await db.products.findOne({ id: req.query.cursor }, { projection: { createdAt: 1 } });
+      if (cursorProduct) Object.assign(filter, { createdAt: { $gt: cursorProduct.createdAt } });
+    }
+    const items = await db.products.find(filter, withoutMongoId).sort(sort).limit(limit).toArray();
+    res.setHeader('X-Total-Count', String(await db.products.countDocuments(filter)));
+    res.setHeader('Cache-Control', 'public, max-age=30');
+    res.json(items);
   });
 
   router.get('/:id', async (req, res) => {

@@ -9,6 +9,11 @@ interface Props {
   onCancel: () => void;
 }
 
+const COUNTRIES = [
+  ['PL', 'Poland'], ['DE', 'Germany'], ['GB', 'United Kingdom'], ['US', 'United States'],
+  ['FR', 'France'], ['CZ', 'Czechia'], ['SK', 'Slovakia'], ['AT', 'Austria'],
+] as const;
+
 const emptyCustomer: Customer = {
   name: '',
   email: '',
@@ -70,7 +75,7 @@ export function CheckoutForm({ items, onPlaced, onCancel }: Props) {
           <input required type="email" value={customer.email} onChange={(e) => setField('email', e.target.value)} autoComplete="email" />
         </Field>
         <Field label={t("Phone (optional)")}>
-          <input type="tel" value={customer.phone} onChange={(e) => setField('phone', e.target.value)} autoComplete="tel" />
+          <input type="tel" value={customer.phone} onChange={(e) => setField('phone', e.target.value)} autoComplete="tel" inputMode="tel" pattern="[+0-9 ()-]{5,40}" />
         </Field>
         <Field label={t("Address")} wide>
           <input required value={address.line1} onChange={(e) => setAddress('line1', e.target.value)} autoComplete="address-line1" />
@@ -85,7 +90,10 @@ export function CheckoutForm({ items, onPlaced, onCancel }: Props) {
           <input required value={address.postalCode} onChange={(e) => setAddress('postalCode', e.target.value)} autoComplete="postal-code" />
         </Field>
         <Field label={t("Country")}>
-          <input required value={address.country} onChange={(e) => setAddress('country', e.target.value)} autoComplete="country-name" />
+          <select required value={address.country} onChange={(e) => setAddress('country', e.target.value)} autoComplete="country-name">
+            <option value="">{t("Select country")}</option>
+            {COUNTRIES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+          </select>
         </Field>
         <Field label={t("Note for the workshop (optional)")} wide>
           <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} />

@@ -24,6 +24,7 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(() => {
+    void api.logoutAdmin().catch(() => undefined);
     setAdminToken(null);
     setToken(null);
   }, []);

@@ -7,7 +7,8 @@
 | Administration | [frontend-admin](frontend-admin/) | http://localhost:5174 |
 
 Each application has its own package manifest, lockfile, dependencies, environment
-configuration and tests. Common source lives in [shared](shared/): `domain/` contains
+configuration and tests. A root npm workspace lists all three applications for unified
+developer tooling. Common source lives in [shared](shared/): `domain/` contains
 code used by the backend and both frontends, and `frontend/` contains browser-only code
 used by both frontends. Local re-exports preserve existing import paths; frontend shared
 modules use the `@app` alias for application-specific localization and services.

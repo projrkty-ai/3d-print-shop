@@ -126,7 +126,7 @@ export const orderInput = z.object({
   customer: z.object({
     name: required(t('nameRequired'), 120),
     email: z.email(t('email')).max(200),
-    phone: z.string().trim().max(40).optional(),
+    phone: z.string().trim().regex(/^\+?[0-9 ()-]{5,40}$/u, 'Invalid phone number').optional(),
     address: z.object({
       line1: required(t('addressRequired'), 200),
       line2: z.string().trim().max(200).optional(),

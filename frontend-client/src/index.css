@@ -309,6 +309,15 @@ code,
   font-size: 1.1rem;
 }
 
+.catalog-controls {
+  display: grid;
+  grid-template-columns: minmax(180px, 2fr) repeat(4, minmax(140px, 1fr));
+  gap: 0.75rem;
+  margin: 0 0 1.5rem;
+}
+.catalog-controls input,
+.catalog-controls select { width: 100%; }
+
 .catalog-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
@@ -1971,6 +1980,7 @@ textarea {
 }
 
 @media (max-width: 900px) {
+  .catalog-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .order-detail__layout,
   .checkout__grid {
     grid-template-columns: 1fr;

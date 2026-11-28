@@ -91,7 +91,7 @@
   "Loading products…": "Wczytywanie produktów…",
   "No products are available right now.": "Obecnie nie ma dostępnych produktów.",
   "from": "od",
-  "Engravable": "Możliwość grawerowania",
+  "Engravable": "Do grawerowania",
   "Could not place the order.": "Nie udało się złożyć zamówienia.",
   "Full name": "Imię i nazwisko",
   "Email": "Adres e-mail",
@@ -232,5 +232,18 @@
   "right": "do prawej",
   "top": "do góry",
   "middle": "do środka",
-  "bottom": "do dołu"
+  "bottom": "do dołu",
+  "Catalog filters": "Filtry katalogu",
+  "Search products…": "Szukaj produktów…",
+  "Filter by category": "Filtruj według kategorii",
+  "All categories": "Wszystkie kategorie",
+  "Maximum price": "Cena maksymalna",
+  "Filter by capability": "Filtruj według funkcji",
+  "Any capability": "Dowolna funkcja",
+  "Sort products": "Sortuj produkty",
+  "Featured": "Polecane",
+  "Price: low to high": "Cena: od najniższej",
+  "Price: high to low": "Cena: od najwyższej",
+  "Name": "Nazwa",
+  "Select country": "Wybierz kraj"
 }

@@ -3,25 +3,19 @@ import { useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { api } from '../../api/client';
 import { LoadState } from '../../components/LoadState';
-import { ORDER_STATUSES, type Order, type OrderStatus } from '../../types';
+import { ORDER_STATUSES, type OrderStatus } from '../../types';
 import { formatPrice } from '../../utils/pricing';
 import { formatDateTime, OrderStatusBadge, STATUS_LABELS } from './orderDisplay';
 import { useAdminData } from './useAdminData';
-
-function matches(order: Order, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  return [order.number, order.customer.name, order.customer.email].some((field) => field.toLowerCase().includes(q));
-}
 
 export function AdminOrdersPage() {
   const location = useLocation();
   const flash = (location.state as { message?: string } | null)?.message;
   const [status, setStatus] = useState<OrderStatus | ''>('');
   const [query, setQuery] = useState('');
-  const { state, reload } = useAdminData(() => api.listOrders(status || undefined), [status]);
+  const { state, reload } = useAdminData(() => api.listOrders(status || undefined, query), [status, query]);
 
-  const orders = state.status === 'ready' ? state.data.filter((o) => matches(o, query)) : [];
+  const orders = state.status === 'ready' ? state.data : [];
   const revenue = orders.filter((o) => o.status !== 'cancelled').reduce((sum, o) => sum + o.total, 0);
 
   return (

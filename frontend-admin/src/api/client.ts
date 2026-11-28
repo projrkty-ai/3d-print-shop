@@ -52,6 +52,7 @@ async function request<T>(method: string, path: string, { json, body, headers }:
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       method,
+      credentials: 'include',
       headers: {
         ...(json !== undefined && { 'Content-Type': 'application/json' }),
         ...(token && { Authorization: `Bearer ${token}` }),
@@ -75,13 +76,21 @@ const orderPath = (id: string) => `/orders/${encodeURIComponent(id)}`;
 export const api = {
   /** Checks a token before it is stored. */
   async isValidAdminToken(token: string): Promise<boolean> {
-    const response = await fetch(`${API_BASE_URL}/admin/session`, { headers: { Authorization: `Bearer ${token}` } });
-    if (response.status === 401) return false;
-    if (!response.ok) throw new ApiError(response.status, t("The server could not check the key (HTTP {0}).", response.status));
+    const session = await fetch(`${API_BASE_URL}/admin/session`, { credentials: 'include', headers: { Authorization: `Bearer ${token}` } });
+    if (session.status === 401) return false;
+    if (!session.ok) throw new ApiError(session.status, t("The server could not check the key (HTTP {0}).", session.status));
+    await fetch(`${API_BASE_URL}/admin/login`, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }),
+    }).catch(() => undefined);
     return true;
   },
 
-  listProducts: () => request<Product[]>('GET', '/products'),
+  listProducts: (search?: string) => {
+    const params = new URLSearchParams();
+    if (search?.trim()) params.set('search', search.trim());
+    return request<Product[]>('GET', `/products${params.size ? `?${params}` : ''}`);
+  },
   createProduct: (product: ProductBody) => request<Product>('POST', '/products', { json: product }),
   updateProduct: (id: string, product: ProductBody) => request<Product>('PUT', productPath(id), { json: product }),
   deleteProduct: (id: string) => request<void>('DELETE', productPath(id)),
@@ -96,7 +105,13 @@ export const api = {
       body: file, headers: { 'Content-Type': 'application/octet-stream' },
     }),
 
-  listOrders: (status?: OrderStatus) => request<Order[]>('GET', `/orders${status ? `?status=${status}` : ''}`),
+  logoutAdmin: () => request<void>('POST', '/admin/logout'),
+  listOrders: (status?: OrderStatus, search?: string) => {
+    const params = new URLSearchParams();
+    if (status) params.set('status', status);
+    if (search?.trim()) params.set('search', search.trim());
+    return request<Order[]>('GET', `/orders${params.size ? `?${params}` : ''}`);
+  },
   getOrder: (id: string) => request<Order>('GET', orderPath(id)),
   updateOrder: (id: string, changes: Partial<Pick<Order, 'status' | 'adminNote'>>) =>
     request<Order>('PATCH', orderPath(id), { json: changes }),

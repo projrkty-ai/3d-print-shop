@@ -26,6 +26,11 @@ export async function ensureIndexes({ products, orders }: Collections) {
     orders.createIndex({ number: 1 }, { unique: true }),
     orders.createIndex({ createdAt: -1 }),
     orders.createIndex({ status: 1, createdAt: -1 }),
+    orders.createIndex({ 'customer.name': 1 }),
+    orders.createIndex({ 'customer.email': 1 }),
+    products.createIndex({ published: 1, createdAt: 1 }),
+    products.createIndex({ category: 1, basePrice: 1 }),
+    products.createIndex({ name: 'text', category: 'text' }),
   ]);
 }
 

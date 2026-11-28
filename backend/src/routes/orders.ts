@@ -25,8 +25,22 @@ export function ordersRouter(db: Collections, { requireAdmin }: AdminAuth) {
       throw new HttpError(400, t('unknownStatus', ORDER_STATUSES.join(', ')));
     }
     const limit = Math.min(MAX_LIST, Math.max(1, Number(req.query.limit) || MAX_LIST));
-    const filter = status ? { status: status as OrderStatus } : {};
-    res.json(await db.orders.find(filter, withoutMongoId).sort({ createdAt: -1 }).limit(limit).toArray());
+    const filter: Record<string, unknown> = status ? { status: status as OrderStatus } : {};
+    if (typeof req.query.search === 'string' && req.query.search.trim()) {
+      const escaped = req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      filter.$or = [
+        { number: { $regex: escaped, $options: 'i' } },
+        { 'customer.name': { $regex: escaped, $options: 'i' } },
+        { 'customer.email': { $regex: escaped, $options: 'i' } },
+      ];
+    }
+    if (typeof req.query.cursor === 'string') {
+      const cursor = await db.orders.findOne({ id: req.query.cursor }, { projection: { createdAt: 1 } });
+      if (cursor) filter.createdAt = { $lt: cursor.createdAt };
+    }
+    const items = await db.orders.find(filter, withoutMongoId).sort({ createdAt: -1 }).limit(limit).toArray();
+    res.setHeader('X-Total-Count', String(await db.orders.countDocuments(filter)));
+    res.json(items);
   });
 
   router.get('/:id', requireAdmin, async (req, res) => {
