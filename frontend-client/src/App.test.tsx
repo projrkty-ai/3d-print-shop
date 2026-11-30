@@ -43,4 +43,37 @@ describe('customer-only application', () => {
     expect(container.textContent).toContain('no longer available');
     expect(container.querySelector('textarea')).toBeNull();
   });
+  it('retains favorites, shows unavailable entries and removes them', async () => {
+    const product = { ...createSeedProducts()[0], published: true };
+    localStorage.setItem('printforge.favorites', JSON.stringify([product.id, 'missing']));
+    history.replaceState(null, '', '/favorites');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([product])));
+    await act(async () => root.render(<App />));
+    expect(container.textContent).toContain(product.name);
+    expect(container.textContent).toContain('This product is no longer available.');
+    const remove = container.querySelector<HTMLButtonElement>('[aria-label="Remove unavailable favorite"]');
+    expect(remove).not.toBeNull();
+    await act(async () => remove?.click());
+    expect(JSON.parse(localStorage.getItem('printforge.favorites')!)).toEqual([product.id]);
+  });
+  it('cancels language changes without saving and reports storage failures', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([])));
+    vi.stubGlobal('confirm', vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true));
+    await act(async () => root.render(<App />));
+    const select = container.querySelector<HTMLSelectElement>('[aria-label="Language"]')!;
+    await act(async () => {
+      select.value = 'pl';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(localStorage.getItem('printforge.language')).toBeNull();
+    const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await act(async () => {
+      select.value = 'pl';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(container.textContent).toContain('Could not save the language preference');
+    storage.mockRestore();
+    warn.mockRestore();
+  });
 });

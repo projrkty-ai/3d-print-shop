@@ -9,13 +9,20 @@ import { createSeedProducts } from '../data/seedProducts';
 import type { CartItem, Product } from '../types';
 import { fileToResizedDataUrl } from '../utils/image';
 import { ProductPage } from './ProductPage';
+import { FavoritesProvider } from '../store/FavoritesContext';
+import { defaultCustomization } from '../utils/customization';
+import { summarizeConfiguration } from '../utils/orderLines';
 
 const addItem = vi.fn<(item: Omit<CartItem, 'id' | 'addedAt'>) => void>();
+const replaceItem = vi.fn();
+const addItems = vi.fn();
+let cartItems: CartItem[] = [];
 let product: Product;
 
-vi.mock('../store/CartContext', () => ({ useCart: () => ({ addItem }) }));
+vi.mock('../store/CartContext', () => ({ useCart: () => ({ addItem, addItems, replaceItem, items: cartItems }) }));
+vi.mock('../components/ProductReviews', () => ({ ProductReviews: () => null }));
 vi.mock('../store/ProductsContext', () => ({
-  useProducts: () => ({ getProduct: () => product, load: { status: 'ready' } }),
+  useProducts: () => ({ products: [product], getProduct: () => product, load: { status: 'ready' } }),
 }));
 vi.mock('../components/LazyProductPreview', () => ({
   LazyProductPreview: (props: ComponentProps<typeof ProductPreview>) => (
@@ -29,6 +36,7 @@ vi.mock('../components/LazyProductPreview', () => ({
       data-parts={JSON.stringify(props.partColors)}
       data-texture={props.textureDataUrl}
       data-layout={JSON.stringify(props.decorationLayout)}
+      data-mesh-url={props.meshUrl}
     />
   ),
 }));
@@ -64,10 +72,10 @@ async function leaveProduct() {
   await act(async () => root.render(<p>Another page</p>));
 }
 
-async function renderProduct() {
+async function renderProduct(editId?: string) {
   await act(async () => root.render(
-    <MemoryRouter initialEntries={[`/product/${product.id}`]}>
-      <Routes><Route path="/product/:productId" element={<ProductPage />} /></Routes>
+    <MemoryRouter initialEntries={[`/product/${product.id}${editId ? `?edit=${editId}` : ''}`]}>
+      <FavoritesProvider><Routes><Route path="/product/:productId" element={<ProductPage />} /></Routes></FavoritesProvider>
     </MemoryRouter>,
   ));
 }
@@ -76,6 +84,9 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   localStorage.clear();
   addItem.mockClear();
+  replaceItem.mockClear();
+  addItems.mockClear();
+  cartItems = [];
   vi.mocked(fileToResizedDataUrl).mockReset();
   product = createSeedProducts()[0];
   product.texture = { enabled: true, price: 7 };
@@ -101,6 +112,177 @@ afterEach(async () => {
 });
 
 describe('per-plate product configurator', () => {
+  it('previews generated organizer geometry at unit scale without applying sizing twice', async () => {
+    product.mesh = null;
+    product.template = { kind: 'organizer', version: 1, minCompartments: 1, maxCompartments: 4, wallMm: 2 };
+    await renderProduct();
+    const preview = element('[data-preview="root"]');
+    expect(preview.getAttribute('data-mesh-url')).toContain(`/api/product-assets/${product.id}/model.stl?`);
+    expect(preview.getAttribute('data-mesh-url')).toContain('compartments=1');
+    expect(preview.getAttribute('data-scale')).toBe('[1,1,1]');
+    await act(async () => enterNumber(element('input[type="range"]'), '50'));
+    expect(preview.getAttribute('data-scale')).toBe('[1,1,1]');
+    const url = new URL(preview.getAttribute('data-mesh-url')!, 'https://shop.example');
+    expect(Number(url.searchParams.get('widthMm'))).toBeCloseTo(product.model.widthMm / 2, 0);
+  });
+  it('requires repair acknowledgement and keeps the report across subsequent edits and reloads', async () => {
+    const choices = defaultCustomization(product);
+    choices.plates['1'].colorId = 'removed';
+    localStorage.setItem(`printforge.productDraft:${product.id}`, JSON.stringify({ version: 1, customization: choices, quantity: 1, unitPrice: 42 }));
+    await renderProduct();
+    expect(element('[aria-label="Review repaired configuration"]').textContent).toContain('removed');
+    expect(element('[aria-label="Review repaired configuration"]').textContent).toContain('Price difference');
+    expect(element<HTMLButtonElement>('.summary__actions button').disabled).toBe(true);
+    await act(async () => enterText(element('textarea', element('[aria-label="Configure plate: Base"]')), 'Still editing'));
+    await leaveProduct();
+    await renderProduct();
+    expect(element<HTMLButtonElement>('.summary__actions button').disabled).toBe(true);
+    await act(async () => element<HTMLInputElement>('[aria-label="Review repaired configuration"] input').click());
+    await act(async () => element<HTMLButtonElement>('.summary__actions button').click());
+    expect(addItem).toHaveBeenCalledTimes(1);
+    expect(addItem.mock.calls[0][0].customization.plates['1'].engravingText).toBe('Still editing');
+  });
+
+  it('reviews stale named restores even when the independent browser draft has no repairs', async () => {
+    await renderProduct();
+    const base = element<HTMLElement>('[aria-label="Configure plate: Base"]');
+    await act(async () => element<HTMLInputElement>('input[value="gold"]', base).click());
+    const name = element<HTMLInputElement>('.product__details input[maxlength="80"]');
+    await act(async () => enterNumber(name, 'Older configuration'));
+    await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Save configuration')!.click());
+    await act(async () => element<HTMLInputElement>('input[value="red"]', base).click());
+    await leaveProduct();
+    product.colors = product.colors.filter((color) => color.id !== 'gold');
+    await renderProduct();
+    expect(container.querySelector('[aria-label="Review repaired configuration"]')).toBeNull();
+    await act(async () => element<HTMLButtonElement>('[aria-label="Restore Older configuration"]').click());
+    expect(element('[aria-label="Review repaired configuration"]').textContent).toContain('gold');
+    expect(element<HTMLButtonElement>('.summary__actions button').disabled).toBe(true);
+  });
+
+  it('edits only the chosen cart line without changing the independent draft or adding duplicates', async () => {
+    const choices = defaultCustomization(product);
+    choices.plates['1'].engravingText = 'Cart text';
+    const cartItem: CartItem = { id: 'first', addedAt: '2026-01-01', productId: product.id, productName: product.name,
+      customization: choices, ...summarizeConfiguration(product, choices), quantity: 3, unitPrice: 29, batchId: 'batch-example' };
+    cartItems = [cartItem, { ...cartItem, id: 'second' }];
+    const independent = JSON.stringify({ version: 1, customization: defaultCustomization(product), quantity: 2 });
+    localStorage.setItem(`printforge.productDraft:${product.id}`, independent);
+    await renderProduct('first');
+    await act(async () => enterText(element('textarea', element('[aria-label="Configure plate: Base"]')), 'Updated'));
+    expect(localStorage.getItem(`printforge.productDraft:${product.id}`)).toBe(independent);
+    expect(cartItems[0].customization.plates['1'].engravingText).toBe('Cart text');
+    await act(async () => element<HTMLButtonElement>('.summary__actions button').click());
+    expect(addItem).not.toHaveBeenCalled();
+    expect(replaceItem).toHaveBeenCalledExactlyOnceWith('first', expect.objectContaining({ quantity: 3, batchId: 'batch-example',
+      customization: expect.objectContaining({ plates: expect.objectContaining({ '1': expect.objectContaining({ engravingText: 'Updated' }) }) }) }));
+    expect(container.querySelector('[aria-label="Restore configuration"]')).toBeNull();
+    expect(container.querySelector('a[href="/cart"]')?.textContent).toBe('Cancel editing');
+    await leaveProduct();
+    expect(localStorage.getItem(`printforge.productDraft:${product.id}`)).toBe(independent);
+  });
+
+  it('groups typing, undoes a whole selective copy, redoes it and clears redo on a new edit', async () => {
+    await renderProduct();
+    const text = element<HTMLTextAreaElement>('textarea', element('[aria-label="Configure plate: Base"]'));
+    await act(async () => enterText(text, 'A'));
+    await act(async () => enterText(text, 'Anna'));
+    const undo = () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Undo')!;
+    const redo = () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Redo')!;
+    await act(async () => undo().click());
+    expect(text.value).toBe('');
+    await act(async () => redo().click());
+    expect(text.value).toBe('Anna');
+    const copy = [...container.querySelectorAll('fieldset')].find((fieldset) => fieldset.textContent?.includes('Apply selected fields to other plates'))!;
+    await act(async () => copy.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await act(async () => [...copy.querySelectorAll('button')].find((button) => button.textContent === 'Apply selected fields')!.click());
+    const lid = element<HTMLTextAreaElement>('textarea', element('[aria-label="Configure plate: Lid"]'));
+    expect(lid.value).toBe('Anna');
+    await act(async () => undo().click());
+    expect(lid.value).toBe('');
+    expect(text.value).toBe('Anna');
+    await act(async () => redo().click());
+    expect(lid.value).toBe('Anna');
+    await act(async () => undo().click());
+    await act(async () => enterText(text, 'New text'));
+    expect(redo().disabled).toBe(true);
+  });
+
+  it('does not reuse configuration history when switching to another product', async () => {
+    await renderProduct();
+    await act(async () => enterText(element('textarea', element('[aria-label="Configure plate: Base"]')), 'First product'));
+    await leaveProduct();
+    product = { ...product, id: 'another-product' };
+    await renderProduct();
+    const undo = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Undo')!;
+    expect(undo.disabled).toBe(true);
+    expect(element<HTMLTextAreaElement>('textarea', element('[aria-label="Configure plate: Base"]')).value).toBe('');
+  });
+
+  it('imports a validated batch as distinct single-unit lines sharing a trace identifier', async () => {
+    await renderProduct();
+    const csv = [...container.querySelectorAll('textarea')].find((textarea) => textarea.maxLength === 65_536)!;
+    await act(async () => enterText(csv, 'text,colorId\nAnna,gold\nBob,red'));
+    const button = [...container.querySelectorAll('button')].find((entry) => entry.textContent === 'Add personalized batch to cart')!;
+    expect(button.disabled).toBe(false);
+    await act(async () => button.click());
+    const lines = addItems.mock.calls[0][0] as Omit<CartItem, 'id' | 'addedAt'>[];
+    expect(lines).toHaveLength(2);
+    expect(lines[0].batchId).toMatch(/^batch/);
+    expect(lines[0].batchId).toBe(lines[1].batchId);
+    expect(lines.map((line) => line.quantity)).toEqual([1, 1]);
+    expect(lines.map((line) => line.customization.plates['1'].engravingText)).toEqual(['Anna', 'Bob']);
+    expect(lines.map((line) => line.customization.plates['2'].engravingText)).toEqual(['Anna', 'Bob']);
+    await act(async () => enterText(csv, 'text,colorId\nAnna,bogus'));
+    expect(button.disabled).toBe(true);
+    expect(container.textContent).toContain('not approved');
+  });
+  it('clears the added confirmation when the requested quantity changes', async () => {
+    await renderProduct();
+    const button = [...container.querySelectorAll('button')].find((entry) => entry.textContent === 'Add to cart')!;
+    await act(async () => button.click());
+    expect(container.textContent).toContain('Added to your cart.');
+    await act(async () => enterNumber(element('.quantity input'), '2'));
+    expect(container.textContent).not.toContain('Added to your cart.');
+  });
+  it('adds and removes a favorite in browser storage', async () => {
+    await renderProduct();
+    const button = element<HTMLButtonElement>('[aria-pressed="false"]');
+    await act(async () => button.click());
+    expect(JSON.parse(localStorage.getItem('printforge.favorites')!)).toEqual([product.id]);
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => button.click());
+    expect(JSON.parse(localStorage.getItem('printforge.favorites')!)).toEqual([]);
+  });
+
+  it('saves and restores named per-plate configurations and quantity', async () => {
+    await renderProduct();
+    const base = element<HTMLElement>('[aria-label="Configure plate: Base"]');
+    await act(async () => enterText(element('textarea', base), 'Saved text'));
+    await act(async () => enterNumber(element('.quantity input'), '3'));
+    const name = element<HTMLInputElement>('.product__details input[maxlength="80"]');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    if (!setter) throw new Error('Input value setter is unavailable.');
+    await act(async () => {
+      setter.call(name, 'My print');
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const save = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Save configuration');
+    expect(save).toBeDefined();
+    await act(async () => save?.click());
+    await act(async () => enterText(element('textarea', base), 'Changed'));
+    await act(async () => enterNumber(element('.quantity input'), '1'));
+    await leaveProduct();
+    await renderProduct();
+    await act(async () => element<HTMLButtonElement>('[aria-label="Restore My print"]').click());
+    expect(element<HTMLTextAreaElement>('textarea', element('[aria-label="Configure plate: Base"]')).value).toBe('Saved text');
+    expect(element<HTMLInputElement>('.quantity input').value).toBe('3');
+    await act(async () => element<HTMLButtonElement>('[aria-label="Duplicate My print"]').click());
+    expect(container.querySelector('[aria-label="Restore Copy of My print"]')).not.toBeNull();
+    await act(async () => element<HTMLButtonElement>('[aria-label="Delete saved configuration My print"]').click());
+    expect(container.querySelector('[aria-label="Restore My print"]')).toBeNull();
+  });
+
   it('places description and its carousel in the left column and every order control in the right column', async () => {
     product.descriptionFormat = 'html';
     product.description = '<h2>Product details</h2><img src="https://example.com/photo.png" alt="Photo"><p>Rich text</p>';
@@ -112,7 +294,7 @@ describe('per-plate product configurator', () => {
     expect(information.querySelector('.rich-description h2')?.textContent).toBe('Product details');
     expect(information.querySelector('textarea,input[type="range"],.summary')).toBeNull();
     expect(configuration.querySelectorAll('.plate-configurator')).toHaveLength(2);
-    expect(configuration.querySelectorAll('textarea')).toHaveLength(2);
+    expect(configuration.querySelectorAll('.plate-configurator textarea')).toHaveLength(2);
     expect(configuration.querySelector('.quantity input')).not.toBeNull();
     expect(configuration.querySelector('.summary__actions button')).not.toBeNull();
     expect(configuration.querySelector('[aria-label="Size as a percentage of the original"]')).not.toBeNull();
@@ -136,6 +318,7 @@ describe('per-plate product configurator', () => {
     const upload = element<HTMLInputElement>('input[type="file"]', base);
     Object.defineProperty(upload, 'files', { value: [new File(['image'], 'saved.png', { type: 'image/png' })] });
     await act(async () => upload.dispatchEvent(new Event('change', { bubbles: true })));
+    await act(async () => [...base.querySelectorAll('button')].find((button) => button.textContent === 'Apply prepared texture')!.click());
     await act(async () => enterNumber(element('input[type="range"]'), '50'));
     await act(async () => enterNumber(element('.quantity input'), '3'));
     const scale = element('[data-preview="1"]').getAttribute('data-scale');
@@ -289,6 +472,7 @@ describe('per-plate product configurator', () => {
     await act(async () => enterText(element('textarea', lid), 'Second plate'));
     if (!finishImage) throw new Error('Image upload did not start.');
     await act(async () => finishImage?.('data:image/png;base64,AA=='));
+    await act(async () => [...base.querySelectorAll('button')].find((button) => button.textContent === 'Apply prepared texture')!.click());
     expect(element('[data-preview="1"]').getAttribute('data-text')).toBe('First plate');
     expect(element('[data-preview="2"]').getAttribute('data-text')).toBe('Second plate');
     expect(element('[data-preview="1"]').getAttribute('data-color')).toBe('#c9a227');

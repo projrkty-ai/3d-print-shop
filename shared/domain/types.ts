@@ -1,3 +1,8 @@
+import type { ComponentInterface, ComponentSelection, DesignRights, EngravingRegion, MaterialProfile, ParametricTemplate, TemplateSelection } from './advanced';
+import type { GuestOrderWorkflow, ManufacturingSnapshot, OrderWorkflow } from './orderWorkflow';
+export type * from './advanced';
+export * from './orderWorkflow';
+
 /** Geometry used by the live 3D preview on the product page. */
 export type PreviewShape = 'vase' | 'cylinder' | 'box' | 'sphere';
 
@@ -53,6 +58,7 @@ export interface MeshPlate {
   /** Color regions used on this plate; empty for a single-color plate. */
   parts: MeshPart[];
   decorationLayout?: DecorationLayout;
+  engravingRegion?: EngravingRegion;
 }
 
 /** A 3D model file (STL or 3MF) shown in the preview instead of the generic shape. */
@@ -114,6 +120,13 @@ export interface ProductMedia {
 
 export interface Product {
   id: string;
+  /** Legacy records begin at revision 1. */
+  revision?: number;
+  engravingRegion?: EngravingRegion;
+  template?: ParametricTemplate;
+  materialProfile?: MaterialProfile;
+  component?: ComponentInterface;
+  rights?: DesignRights;
   name: string;
   description: string;
   /** Absent on legacy products, whose descriptions are plain text. */
@@ -162,6 +175,9 @@ export interface SurfaceCustomization {
 
 /** One scale for the set, with independent appearances for its included plates. */
 export interface Customization extends SurfaceCustomization {
+  template?: TemplateSelection;
+  /** An explicit fit check against another separately priced catalog component. */
+  fitWith?: ComponentSelection;
   dimensions: Dimensions;
   /** Plate id → appearance; empty for products without plates. */
   plates: Record<string, SurfaceCustomization>;
@@ -177,6 +193,7 @@ export interface AppearanceSummary {
 
 export interface CartItem {
   id: string;
+  batchId?: string;
   productId: string;
   productName: string;
   customization: Customization;
@@ -225,11 +242,22 @@ export interface Customer {
 
 /** A configured product as ordered: the customer's choices plus a readable, priced snapshot. */
 export type OrderItem = Omit<CartItem, 'id' | 'addedAt'> & {
+  manufacturing?: ManufacturingSnapshot;
   priceLines: PriceLine[];
   lineTotal: number;
 };
 
+/** Online payment is not available yet; offline payment is not tracked by the system. */
+export interface PaymentPlaceholder {
+  status: 'not_tracked';
+  provider: null;
+  amountMinor: number;
+  currency: string;
+  createdAt: string;
+}
+
 export interface Order {
+  workflow?: OrderWorkflow;
   id: string;
   /** Human-friendly reference shown to customers, e.g. PF-261018-K7QX. */
   number: string;
@@ -238,15 +266,81 @@ export interface Order {
   items: OrderItem[];
   total: number;
   currency: string;
+  /** Absent on orders created before payment tracking was introduced. */
+  payment?: PaymentPlaceholder;
   customerNote?: string;
   adminNote: string;
+  /** Optional carrier tracking link; an empty value clears it. */
+  trackingUrl?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PlacedOrder extends Order {
+  /** Shown once at checkout; required for guest tracking. */
+  trackingToken: string;
+}
+
+export interface TrackedOrder {
+  workflow?: GuestOrderWorkflow;
+  number: string;
+  status: OrderStatus;
+  createdAt: string;
+  total: number;
+  currency: string;
+  trackingUrl?: string;
+  items: { productName: string; quantity: number; lineTotal: number }[];
+}
+
+export interface OrderReport {
+  orderCount: number;
+  cancelledCount: number;
+  totals: { currency: string; amount: number }[];
+  daily: { date: string; count: number }[];
+  products: { productId: string; productName: string; quantity: number }[];
+}
+
+export interface ProductReview {
+  id: string;
+  productId: string;
+  author: string;
+  rating: number;
+  text: string;
+  createdAt: string;
+}
+
+export interface ProductRating {
+  productId: string;
+  count: number;
+  average: number;
+}
+
+export interface MediaLibrary {
+  items: { id: string; url: string; sizeBytes: number; uploadedAt: string; inUse: boolean }[];
+  unusedCount: number;
+}
+
+export interface ModeratedReview extends ProductReview {
+  status: 'pending' | 'approved' | 'rejected';
 }
 
 /** What the checkout sends; prices are always computed on the server. */
 export interface OrderInput {
   customer: Customer;
-  items: { productId: string; customization: Customization; quantity: number }[];
+  items: { productId: string; customization: Customization; quantity: number; batchId?: string }[];
   customerNote?: string;
+  pricingDigest?: string;
+}
+
+export interface PricingPreview {
+  digest: string;
+  items: OrderItem[];
+  total: number;
+  currency: string;
+}
+
+export interface SharedConfiguration {
+  productId: string;
+  customization: Customization;
+  quantity: number;
 }

@@ -1,5 +1,5 @@
 import { t } from '../i18n';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError } from '../api/client';
 import type { Product } from '../types';
 
@@ -15,16 +15,24 @@ const ProductsContext = createContext<ProductsContextValue | null>(null);
 export function ProductsProvider({ children }: { children: ReactNode }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [load, setLoad] = useState<LoadState>({ status: 'loading' });
+  const requestVersion = useRef(0);
   const reload = useCallback(async () => {
+    const version = ++requestVersion.current;
     setLoad({ status: 'loading' });
     try {
-      setProducts(await api.listProducts());
+      const result = await api.listProducts();
+      if (version !== requestVersion.current) return;
+      setProducts(result);
       setLoad({ status: 'ready' });
     } catch (err) {
+      if (version !== requestVersion.current) return;
       setLoad({ status: 'error', message: err instanceof ApiError ? err.message : t("Could not load products.") });
     }
   }, []);
-  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => {
+    void reload();
+    return () => { requestVersion.current++; };
+  }, [reload]);
   const getProduct = useCallback((id: string) => products.find((product) => product.id === id), [products]);
   const value = useMemo(() => ({ products, load, getProduct, reload }), [products, load, getProduct, reload]);
   return <ProductsContext.Provider value={value}>{children}</ProductsContext.Provider>;

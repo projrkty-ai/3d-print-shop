@@ -1,13 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import { createApp } from './app';
 import { connect, ensureIndexes, openDatabase, seedProducts } from './db';
+import { serverConfig, shutdown } from './runtime';
 
 const production = process.env.NODE_ENV === 'production';
-const port = Number(process.env.PORT ?? 3001);
+const { port, allowedOrigins } = serverConfig(process.env);
 const mongoUri = process.env.MONGODB_URI ?? 'mongodb://localhost:27017/printforge';
 
 let adminToken = process.env.ADMIN_TOKEN ?? '';
-if (!adminToken) {
+if (!adminToken.trim()) {
   if (production) {
     console.error('ADMIN_TOKEN must be set in production.');
     process.exit(1);
@@ -16,31 +17,44 @@ if (!adminToken) {
   console.warn(`ADMIN_TOKEN is not set — using a temporary admin token for this run:\n  ${adminToken}`);
 }
 
-const { client, db } = await connect(mongoUri).catch((err: unknown) => {
-  console.error(`Could not connect to MongoDB at ${mongoUri}. Is it running? (docker compose up -d)\n`, err);
+const { client, db } = await connect(mongoUri).catch(() => {
+  console.error('Could not connect to MongoDB. Check MONGODB_URI and that MongoDB is running.');
   process.exit(1);
 });
 const collections = openDatabase(db);
-await ensureIndexes(collections);
-const seeded = await seedProducts(collections);
-if (seeded > 0) console.log(`Seeded ${seeded} demo products.`);
-
-const allowedOrigins = (process.env.CORS_ORIGINS ??
-  'http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174,http://localhost:4173,http://localhost:4174,http://127.0.0.1:4173,http://127.0.0.1:4174')
-  .split(',').map((origin) => origin.trim()).filter(Boolean);
-for (const origin of allowedOrigins) {
-  const url = new URL(origin);
-  if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin) {
-    throw new Error(`CORS_ORIGINS must contain exact HTTP(S) origins without paths: ${origin}`);
+const server = await (async () => {
+  try {
+    await ensureIndexes(collections);
+    const seeded = await seedProducts(collections);
+    if (seeded > 0) console.log(`Seeded ${seeded} demo products.`);
+    const server = createApp({ db: collections, adminToken, allowedOrigins }).listen(port);
+    await new Promise<void>((resolve, reject) => {
+      const onError = (error: Error) => reject(error);
+      server.once('listening', () => {
+        server.off('error', onError);
+        resolve();
+      });
+      server.once('error', onError);
+    });
+    console.log(`API listening on http://localhost:${port}/api`);
+    return server;
+  } catch (error) {
+    await client.close();
+    throw error;
   }
-}
-const server = createApp({ db: collections, adminToken, allowedOrigins }).listen(port, () => {
-  console.log(`API listening on http://localhost:${port}/api`);
-});
+})();
 
+let shuttingDown = false;
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {
-    server.close();
-    void client.close().then(() => process.exit(0));
+    if (shuttingDown) return;
+    shuttingDown = true;
+    void shutdown(server, () => client.close()).then(
+      () => process.exit(0),
+      (error: unknown) => {
+        console.error('Shutdown failed.', error);
+        process.exit(1);
+      },
+    );
   });
 }

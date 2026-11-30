@@ -5,6 +5,7 @@ import { MODEL_MAX_UPLOAD_BYTES } from '../domain/config';
 import type { AdminAuth } from '../auth';
 import { MODEL_FILE_URL_PREFIX, type Collections } from '../db';
 import { HttpError, notFound } from '../http';
+import { sendDownload } from '../download';
 
 /** 3MF is a ZIP archive; STL is either "solid …" text or a binary file with an 84-byte header. */
 function looksLikeModelFile(data: Buffer): boolean {
@@ -64,7 +65,7 @@ export function modelFilesRouter(db: Collections, { requireAdmin }: AdminAuth) {
       // A file's contents never change: replacing a model uploads a new file with a new id.
       'Cache-Control': 'public, max-age=31536000, immutable',
     });
-    db.modelFiles.openDownloadStream(id).on('error', (err) => res.destroy(err)).pipe(res);
+    sendDownload(db.modelFiles.openDownloadStream(id), res);
   });
 
   return router;

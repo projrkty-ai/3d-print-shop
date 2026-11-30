@@ -3,6 +3,8 @@ import type { Customization, DecorationLayout, EngravingLimits, Product } from '
 import { engravingCharCount, engravingLines } from './engraving';
 import { AXES, type Axis } from './sizing';
 import { customizationSurfaces } from './customization';
+import { startingPrice } from './pricing';
+import { productFeatureErrors } from './productFeatures';
 
 export interface ValidationLabels {
   axisLabels: Record<Axis, string>;
@@ -23,6 +25,11 @@ export interface ValidationLabels {
   excessiveFee: string;
   modelVolume: string;
   addColor: string;
+  duplicateColorIds: string;
+  duplicatePlateIds: string;
+  duplicatePartKeys: string;
+  negativeConfigurationPrice: string;
+  invalidPlateMeasurements: string;
   choosePlates: string;
   engravingLength: string;
   engravingPrice: string;
@@ -48,7 +55,7 @@ export function createValidation(labels: ValidationLabels) {
 
   /** Returns a list of human-readable problems; empty when the product can be saved. */
   function validateProduct(product: Product): string[] {
-    const errors: string[] = [];
+    const errors: string[] = productFeatureErrors(product);
     errors.push(...labels.decorationLayoutErrors(product.decorationLayout));
     product.mesh?.plates.forEach((plate) => {
       errors.push(...labels.decorationLayoutErrors(plate.decorationLayout).map((message) => `${plate.name}: ${message}`));
@@ -91,15 +98,42 @@ export function createValidation(labels: ValidationLabels) {
     }
 
     if (product.colors.length === 0) errors.push(labels.addColor);
+    if (new Set(product.colors.map((color) => color.id)).size !== product.colors.length) {
+      errors.push(labels.duplicateColorIds);
+    }
     product.colors.forEach((color, i) => {
       const name = color.name.trim() || `#${i + 1}`;
       if (!color.name.trim()) errors.push(labels.colorNameError(i + 1));
       if (!HEX_COLOR.test(color.hex)) errors.push(labels.colorHexError(name, color.hex));
       if (!Number.isFinite(color.priceDelta)) errors.push(labels.colorPriceError(name));
     });
+    if (dimensionsValid && model.volumeCm3 > 0 && Number.isFinite(model.volumeCm3)
+      && isNonNegative(product.basePrice) && isNonNegative(product.fixedFee)
+      && product.colors.every((color) => Number.isFinite(color.priceDelta))
+      && startingPrice(product) < 0) {
+      errors.push(labels.negativeConfigurationPrice);
+    }
 
     const { mesh } = product;
     if (mesh) {
+      if (new Set(mesh.plates.map((plate) => plate.id)).size !== mesh.plates.length) {
+        errors.push(labels.duplicatePlateIds);
+      }
+      for (const parts of [mesh.parts, ...mesh.plates.map((plate) => plate.parts)]) {
+        if (new Set(parts.map((part) => part.key)).size !== parts.length) {
+          errors.push(labels.duplicatePartKeys);
+          break;
+        }
+      }
+      for (const plate of mesh.plates.filter((plate) => mesh.selectedPlates.includes(plate.id))) {
+        if (!plate.model) continue;
+        const model = plate.model;
+        const boundingBox = model.widthMm * model.depthMm * model.heightMm / 1000;
+        if (AXES.some((axis) => !Number.isFinite(model[axis]) || model[axis] <= 0 || model[axis] > PRINT_MAX_MM)
+          || !Number.isFinite(model.volumeCm3) || model.volumeCm3 <= 0 || model.volumeCm3 > boundingBox) {
+          errors.push(`${plate.name}: ${labels.invalidPlateMeasurements}`);
+        }
+      }
       const ids = mesh.selectedPlates;
       if (
         (mesh.plates.length > 0 && ids.length === 0) ||

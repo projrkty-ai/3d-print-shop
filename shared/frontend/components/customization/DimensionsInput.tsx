@@ -1,5 +1,6 @@
 import { proportionalSizeHelp } from '@app/utils/sharedMessages';
 import { t } from '@app/i18n';
+import { useId } from 'react';
 import { PRINT_MAX_MM, PRINT_MIN_MM } from '@app/config';
 import type { Dimensions, ModelSpec } from '@app/types';
 import {
@@ -30,6 +31,7 @@ const percent = (factor: number) => `${Math.round(factor * 100)}%`;
 
 /** Size picker that always keeps the model's proportions: editing one side rescales the others. */
 export function DimensionsInput({ model, value, error, onChange, priceLabel }: Props) {
+  const helpId = `${useId()}-dimensions-help`;
   const minScale = minUniformScale(model);
   const maxScale = maxUniformScale(model);
   const presets = [
@@ -110,11 +112,11 @@ export function DimensionsInput({ model, value, error, onChange, priceLabel }: P
                   inputMode="decimal"
                   min={PRINT_MIN_MM}
                   max={PRINT_MAX_MM}
-                  step={1}
+                  step={0.1}
                   value={Number.isNaN(value[axis]) ? '' : value[axis]}
                   onChange={(e) => handleAxis(axis, e.target.valueAsNumber)}
                   aria-invalid={error !== null}
-                  aria-describedby="dimensions-help"
+                  aria-describedby={helpId}
                 />
                 <span>mm</span>
               </span>
@@ -123,7 +125,7 @@ export function DimensionsInput({ model, value, error, onChange, priceLabel }: P
         ))}
       </div>
 
-      <p id="dimensions-help" className={`field__help dimensions__help ${error ? 'is-error' : ''}`}>
+      <p id={helpId} className={`field__help dimensions__help ${error ? 'is-error' : ''}`}>
         {error ??
           proportionalSizeHelp(PRINT_MIN_MM, PRINT_MAX_MM)}
       </p>

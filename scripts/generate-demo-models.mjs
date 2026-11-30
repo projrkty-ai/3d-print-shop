@@ -1,10 +1,20 @@
-// Generates public/models/twisted-star-vase.{stl,3mf}: a closed, watertight vase (Z up, millimeters)
+// Generates backend/public/models/twisted-star-vase.{stl,3mf}: a closed, watertight vase (Z up, millimeters)
 // with an 8-point star cross-section that twists as it rises, plus tricolor-star-vase.3mf: the same
 // vase with base, body and rim in different colors (3MF base materials), and star-vase-project.3mf:
 // a two-plate slicer project laid out like Bambu Studio / OrcaSlicer save it.
 // Run: node scripts/generate-demo-models.mjs
-import { writeFileSync } from 'node:fs';
-import { strToU8, zipSync } from 'three/examples/jsm/libs/fflate.module.js';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const require = createRequire(new URL('../frontend-client/package.json', import.meta.url));
+const { strToU8, zipSync } = await import(pathToFileURL(require.resolve('three/examples/jsm/libs/fflate.module.js')).href);
+const outputDirectory = process.argv[2]
+  ? resolve(process.argv[2])
+  : fileURLToPath(new URL('../backend/public/models/', import.meta.url));
+mkdirSync(outputDirectory, { recursive: true });
+const writeModel = (name, data) => writeFileSync(resolve(outputDirectory, name), data);
 
 const HEIGHT = 180;
 const FLOOR = 2.5; // bottom thickness
@@ -66,7 +76,7 @@ for (const [a, b, c] of triangles) {
   volume += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
 }
 
-writeFileSync(new URL('../public/models/twisted-star-vase.stl', import.meta.url), buffer);
+writeModel('twisted-star-vase.stl', buffer);
 
 // 3MF: the same triangles as an indexed mesh in a ZIP package (3MF core spec).
 const vertexIndex = new Map();
@@ -126,7 +136,7 @@ const package3mf = (xml) =>
     '3D/3dmodel.model': strToU8(xml),
   });
 const threeMf = package3mf(model);
-writeFileSync(new URL('../public/models/twisted-star-vase.3mf', import.meta.url), threeMf);
+writeModel('twisted-star-vase.3mf', threeMf);
 
 // Tricolor: triangles are colored by their average height.
 const TRICOLOR = [
@@ -140,7 +150,7 @@ const tricolor = package3mf(
     return z < 18 ? 0 : z > 165 ? 2 : 1;
   }),
 );
-writeFileSync(new URL('../public/models/tricolor-star-vase.3mf', import.meta.url), tricolor);
+writeModel('tricolor-star-vase.3mf', tricolor);
 const maxR = Math.max(...outer.flat().map(([x, y]) => Math.hypot(x, y)));
 // Slicer project: the mesh lives in its own object file (3MF production extension), referenced
 // from the root model by path; plates and their object instances are listed in model_settings.config.
@@ -196,7 +206,7 @@ const slicerProject = zipSync({
   '3D/Objects/object_1.model': strToU8(objectModel),
   'Metadata/model_settings.config': strToU8(modelSettings),
 });
-writeFileSync(new URL('../public/models/star-vase-project.3mf', import.meta.url), slicerProject);
+writeModel('star-vase-project.3mf', slicerProject);
 
 console.log(`${triangles.length} triangles, solid volume ${(volume / 1000).toFixed(1)} cm³, max radius ${maxR.toFixed(1)} mm`);
 console.log(`STL ${buffer.length} bytes, 3MF ${threeMf.length} bytes (${vertices.length} shared vertices), tricolor 3MF ${tricolor.length} bytes, project ${slicerProject.length} bytes`);

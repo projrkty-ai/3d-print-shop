@@ -148,19 +148,28 @@ describe.each(['en', 'pl'] as const)('%s static administrator UI', (language) =>
   });
 
   it('localizes fulfillment controls without changing saved status IDs or internal notes', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
     await open(`/admin/orders/${order.id}`);
     expect(container.textContent).toContain(label('Fulfilment', 'Realizacja'));
-    expect(container.querySelector('textarea')?.value).toBe('Stored English note');
+    expect(container.textContent).toContain(label('Production workflow', 'Proces produkcji'));
+    expect(container.textContent).toContain(label('Personalization proof', 'Projekt personalizacji do zatwierdzenia'));
+    expect(container.textContent).toContain(label('Record inspection', 'Zapisz kontrolę'));
+    const note = container.querySelector<HTMLTextAreaElement>('textarea[name="adminNote"]');
+    expect(note?.value).toBe('Stored English note');
     expect(container.textContent).toContain('Original street');
     await act(async () => {
-      const status = container.querySelector('select')!;
-      status.value = 'paid';
+      const statusLabel = [...container.querySelectorAll('label')].find((element) =>
+        element.querySelector('span')?.textContent === label('Status', 'Status'));
+      const status = statusLabel!.querySelector('select')!;
+      status.value = 'shipped';
       status.dispatchEvent(new Event('change', { bubbles: true }));
     });
     const save = [...container.querySelectorAll('button')].find((button) => button.textContent === label('Save changes', 'Zapisz zmiany'));
     await act(async () => save!.click());
     const write = request.mock.calls.find(([, options]) => options?.method === 'PATCH');
-    expect(JSON.parse(String(write?.[1]?.body))).toEqual({ status: 'paid', adminNote: 'Stored English note' });
+    expect(JSON.parse(String(write?.[1]?.body))).toEqual(expect.objectContaining({
+      status: 'shipped', adminNote: 'Stored English note', revision: expect.any(Number),
+    }));
     expect(container.querySelector('[role="status"]')?.textContent).toBe(label('Order updated.', 'Zamówienie zaktualizowane.'));
   });
 });

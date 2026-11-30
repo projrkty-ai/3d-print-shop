@@ -40,6 +40,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -65,4 +66,33 @@ it('disposes prepared geometry when the preview is cancelled before loading comp
     await pending;
   });
   expect(disposed).toHaveBeenCalledOnce();
+});
+
+it('omits an empty optional plate set rather than requesting an invalid plate zero', async () => {
+  loader.load.mockReturnValue(new Promise(() => {}));
+  act(() => root.render(
+    <ProductPreview shape="box" meshUrl="/model.3mf" meshPlates={[]} color="#123456" scale={[1, 1, 1]}
+      engravingText="" engravingFont="Arial" textureDataUrl={null} />,
+  ));
+  expect(loader.load).toHaveBeenCalledWith('/model.3mf', { plate: null, plates: undefined });
+});
+
+it('reports texture decoding errors and clears them when the texture is removed', async () => {
+  let currentImage: HTMLImageElement;
+  vi.stubGlobal('Image', function () {
+    currentImage = document.createElement('img');
+    return currentImage;
+  });
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const render = (textureDataUrl: string | null) => (
+    <ProductPreview shape="box" color="#123456" scale={[1, 1, 1]}
+      engravingText="" engravingFont="Arial" textureDataUrl={textureDataUrl} />
+  );
+  act(() => root.render(render('data:image/png;base64,broken')));
+  act(() => currentImage.dispatchEvent(new Event('error')));
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe('The file could not be read as an image.');
+  expect(log).toHaveBeenCalled();
+  act(() => root.render(render(null)));
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  log.mockRestore();
 });

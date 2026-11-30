@@ -12,7 +12,7 @@ developer tooling. Common source lives in [shared](shared/): `domain/` contains
 code used by the backend and both frontends, and `frontend/` contains browser-only code
 used by both frontends. Local re-exports preserve existing import paths; frontend shared
 modules use the `@app` alias for application-specific localization and services.
-There is no root npm project or shared build step. Keep `shared/` alongside the
+There is no root build or shared build step. Keep `shared/` alongside the
 applications when installing, building or running them. The deployed applications
 communicate over HTTP; checkout pricing and validation remain authoritative on the server.
 
@@ -63,6 +63,11 @@ The backend build type-checks its TypeScript server and shared domain source; pr
 `npm start`. Each frontend build creates its own `dist/`; `npm run preview` serves a
 local preview (customer port 4173, admin port 4174).
 
+To regenerate the bundled demo models, install the customer frontend's dependencies
+and run `node scripts/generate-demo-models.mjs` from the repository root. Models are
+written to `backend/public/models/`; an optional directory argument selects a separate
+output directory for inspecting regenerated assets without overwriting bundled files.
+
 ## Deploy separately
 
 - Deploy the backend together with `shared/domain/`, preserving their relative paths, as
@@ -81,3 +86,18 @@ local preview (customer port 4173, admin port 4174).
 - Never put `ADMIN_TOKEN` in any `VITE_*` variable: frontend environment values are public.
 
 Feature and API details are documented separately in each application's README.
+
+## Additional-feature MVPs
+
+The [additional analysis](FEATURE-ANALYSIS-ADDITIONAL.md) defines the implemented
+workflow scope. Product and order revisions protect concurrent edits, checkout requires
+review of authoritative prices, and manufacturing handoff retains the ordered asset
+versions. Configuration history, cart-line editing, batch lettering and texture
+preparation are available in the storefront.
+
+Advanced product capabilities are opt-in shop metadata: measured engraving guidance,
+an approved organizer template, reviewed material profiles, component interfaces and
+design-rights attestations. No material recommendation guarantees safety-critical
+suitability. True-scale AR uses WebXR hit testing on compatible secure-context devices;
+single-model STL and organizer exports are supported, with a dimensioned preview
+fallback. AR omits private personalization and is not a printer-ready decoration export.

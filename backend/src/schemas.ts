@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { t } from './i18n';
 import { MAX_QUANTITY } from './domain/config';
 import { ORDER_STATUSES, type Customization, type OrderInput, type Product } from './domain/types';
+import { isTrackingUrl } from '../../shared/domain/utils/trackingUrl';
 
 /**
  * Request schemas. They check structure and types; business rules (e.g. a fixed fee no
@@ -12,6 +13,22 @@ import { ORDER_STATUSES, type Customization, type OrderInput, type Product } fro
 const id = z.string().trim().min(1).max(120);
 const hexColor = z.string().regex(/^#[0-9a-f]{6}$/i);
 const shortText = (max: number) => z.string().max(max);
+const listLimit = (max: number) => z.string().trim().regex(/^\d+$/).transform(Number)
+  .pipe(z.number().int().positive()).transform((value) => Math.min(max, value)).default(max);
+const priceFilter = z.string().trim().min(1).transform(Number).pipe(z.number().nonnegative()).optional();
+
+export const productListQuery = z.object({
+  limit: listLimit(100), cursor: id.optional(), search: shortText(200).optional(),
+  category: shortText(80).optional(), published: z.enum(['true', 'false']).optional(),
+  minPrice: priceFilter, maxPrice: priceFilter,
+  engraving: z.enum(['true', 'false']).optional(), texture: z.enum(['true', 'false']).optional(),
+  sort: z.enum(['featured', 'name', 'price-asc', 'price-desc']).default('featured'),
+}).refine((query) => query.minPrice === undefined || query.maxPrice === undefined || query.minPrice <= query.maxPrice);
+
+export const orderListQuery = z.object({
+  limit: listLimit(500), cursor: id.optional(), search: shortText(200).optional(),
+  status: z.enum(ORDER_STATUSES).optional(),
+});
 
 const meshPart = z.object({ key: z.string().max(200), name: shortText(80), fileColor: hexColor });
 const surfacePoint = { centerX: z.number().min(0).max(100), centerY: z.number().min(0).max(100) };
@@ -25,8 +42,32 @@ const decorationLayout = z.object({
     ...surfacePoint, width: z.number().min(1).max(100), height: z.number().min(1).max(100),
   }).optional(),
 });
+const engravingRegion = z.object({
+  widthMm: z.number().positive(), heightMm: z.number().positive(), minLetterMm: z.number().positive(),
+  evidence: shortText(2000), blocking: z.boolean(),
+});
 
 const productFields = {
+  revision: z.number().int().positive().optional(),
+  engravingRegion: engravingRegion.optional(),
+  template: z.object({
+    kind: z.literal('organizer'), version: z.number().int().positive(),
+    minCompartments: z.number().int().min(1).max(20), maxCompartments: z.number().int().min(1).max(20),
+    wallMm: z.number().min(0.8),
+  }).optional(),
+  materialProfile: z.object({
+    name: shortText(120), reviewedAt: shortText(100), evidence: shortText(2000), limitations: shortText(2000),
+    maxTemperatureC: z.number(), outdoor: z.boolean(), finishes: z.array(shortText(100)).max(20),
+  }).optional(),
+  component: z.object({
+    family: shortText(120), version: z.number().int().positive(), role: z.enum(['base', 'lid', 'insert']),
+    compatibleRoles: z.array(z.enum(['base', 'lid', 'insert'])).max(3),
+    minScale: z.number().positive(), maxScale: z.number().positive(), evidence: shortText(2000),
+  }).optional(),
+  rights: z.object({
+    required: z.boolean(), designer: shortText(200), source: shortText(2000), license: shortText(200),
+    version: shortText(120), attribution: shortText(2000), authorizationEvidence: shortText(2000), reviewed: z.boolean(),
+  }).optional(),
   name: shortText(120),
   description: shortText(100_000),
   descriptionFormat: z.literal('html').optional(),
@@ -66,6 +107,7 @@ const productFields = {
           objectCount: z.number().int().nonnegative(),
           parts: z.array(meshPart).max(16),
           decorationLayout: decorationLayout.optional(),
+          engravingRegion: engravingRegion.optional(),
           model: z.object({
             widthMm: z.number().positive(), depthMm: z.number().positive(), heightMm: z.number().positive(),
             volumeCm3: z.number().nonnegative(),
@@ -113,7 +155,12 @@ const surfaceCustomization = z.object({
     .nullable(),
 });
 
-const customization = surfaceCustomization.extend({
+export const customization = surfaceCustomization.extend({
+  template: z.object({ version: z.number().int().positive(), compartments: z.number().int().min(1).max(20) }).optional(),
+  fitWith: z.object({
+    productId: id, revision: z.number().int().positive(),
+    dimensions: z.object({ widthMm: z.number().positive(), depthMm: z.number().positive(), heightMm: z.number().positive() }),
+  }).optional(),
   dimensions: z.object({ widthMm: z.number(), depthMm: z.number(), heightMm: z.number() }),
   plates: z.record(z.string().regex(/^-?\d+$/), surfaceCustomization).refine(
     (plates) => Object.keys(plates).length <= 200, t('plateLimit'),
@@ -126,7 +173,8 @@ export const orderInput = z.object({
   customer: z.object({
     name: required(t('nameRequired'), 120),
     email: z.email(t('email')).max(200),
-    phone: z.string().trim().regex(/^\+?[0-9 ()-]{5,40}$/u, 'Invalid phone number').optional(),
+    phone: z.string().trim().regex(/^\+?[0-9 ()-]{5,40}$/u, t('phone'))
+      .refine((value) => value.replace(/\D/g, '').length >= 5, t('phone')).optional(),
     address: z.object({
       line1: required(t('addressRequired'), 200),
       line2: z.string().trim().max(200).optional(),
@@ -136,14 +184,28 @@ export const orderInput = z.object({
     }),
   }),
   items: z
-    .array(z.object({ productId: id, customization, quantity: z.number().int().min(1).max(MAX_QUANTITY) }))
+    .array(z.object({ productId: id, customization, quantity: z.number().int().min(1).max(MAX_QUANTITY), batchId: id.optional() }))
     .min(1, t('emptyOrder'))
     .max(50),
   customerNote: z.string().trim().max(1000).optional(),
+  pricingDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 }) satisfies z.ZodType<OrderInput>;
 
 /** Body of PATCH /api/orders/:id — what an admin may change after an order is placed. */
 export const orderUpdate = z
-  .object({ status: z.enum(ORDER_STATUSES), adminNote: z.string().max(5000) })
-  .partial()
-  .refine((value) => Object.keys(value).length > 0, t('emptyUpdate'));
+  .object({
+    revision: z.number().int().nonnegative().optional(),
+    expectedRevision: z.number().int().nonnegative().optional(),
+    status: z.enum(ORDER_STATUSES).optional(), adminNote: z.string().max(5000).optional(),
+    trackingUrl: z.string().trim().max(2000).refine((value) => value === '' || isTrackingUrl(value), t('trackingUrl')).optional(),
+    correction: z.boolean().optional(),
+    note: z.string().trim().max(5000).optional(),
+    reason: z.string().trim().max(5000).optional(),
+  })
+  .refine((value) => value.revision !== undefined || value.expectedRevision !== undefined, 'The current order revision is required.')
+  .refine((value) => value.revision === undefined || value.expectedRevision === undefined || value.revision === value.expectedRevision, 'Conflicting order revisions.')
+  .refine((value) => value.status !== undefined || value.adminNote !== undefined || value.trackingUrl !== undefined, t('emptyUpdate'))
+  .transform(({ revision, expectedRevision, correction, note, reason, ...changes }) => ({
+    ...changes, revision: revision ?? expectedRevision ?? 0, correction: correction ?? false,
+    ...((note ?? reason) !== undefined && { note: note ?? reason }),
+  }));

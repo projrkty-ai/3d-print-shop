@@ -21,6 +21,7 @@ export function defaultCustomization(product: Product): Customization {
     ...defaultSurfaceCustomization(product),
     dimensions: baseDimensions(product.model),
     plates: Object.fromEntries(plates.map((plate) => [plate.id, defaultSurfaceCustomization(product)])),
+    ...(product.template && { template: { version: product.template.version, compartments: product.template.minCompartments } }),
   };
 }
 
@@ -62,9 +63,80 @@ export function normalizeCustomization(product: Product, c: Customization): Cust
     dimensions: isDimensions(c.dimensions) ? c.dimensions : baseDimensions(product.model),
     plates: Object.fromEntries(plates.map((plate) => [
       plate.id,
-      normalizeSurface(product, c.plates[plate.id] ?? defaultSurfaceCustomization(product), plateParts(product, plate)),
+      normalizeSurface(product, c.plates?.[plate.id] ?? defaultSurfaceCustomization(product), plateParts(product, plate)),
     ])),
+    ...(c.template && { template: { ...c.template } }),
+    ...(c.fitWith && { fitWith: { ...c.fitWith, dimensions: { ...c.fitWith.dimensions } } }),
   };
+}
+
+export interface CustomizationRepair {
+  plateId: string | null;
+  field: string;
+  before: string | null;
+  after: string | null;
+}
+
+/** Report customer-owned changes only; unfinished numeric inputs remain untouched. */
+export function normalizeCustomizationWithReport(product: Product, input: Customization) {
+  const customization = normalizeCustomization(product, input);
+  const changes: CustomizationRepair[] = [];
+  const compare = (before: SurfaceCustomization, after: SurfaceCustomization, plateId: string | null) => {
+    for (const field of ['colorId', 'engravingText', 'engravingFont', 'engravingColorId', 'textureDataUrl'] as const) {
+      if (before[field] !== after[field]) changes.push({
+        plateId, field, before: before[field], after: after[field],
+      });
+    }
+    for (const key of new Set([...Object.keys(before.partColors ?? {}), ...Object.keys(after.partColors)])) {
+      if (before.partColors?.[key] !== after.partColors[key]) changes.push({
+        plateId, field: `partColors.${key}`, before: before.partColors?.[key] ?? null, after: after.partColors[key] ?? null,
+      });
+    }
+  };
+  const plates = includedProductPlates(product);
+  if (plates.length === 0) compare(input, customization, null);
+  for (const plate of plates) {
+    const before = input.plates?.[plate.id];
+    if (before) compare(before, customization.plates[plate.id], String(plate.id));
+    else changes.push({ plateId: String(plate.id), field: 'plate', before: null, after: plate.name });
+  }
+  for (const id of Object.keys(input.plates ?? {})) {
+    if (!plates.some((plate) => String(plate.id) === id)) changes.push({ plateId: id, field: 'plate', before: id, after: null });
+  }
+  return { customization, changes };
+}
+
+export type AppearanceCopyField = 'filament' | 'lettering' | 'texture';
+
+/** Preview the complete operation, including unsupported part overrides, before committing. */
+export function copyPlateAppearance(
+  product: Product, input: Customization, sourceId: number, targetIds: number[], fields: AppearanceCopyField[],
+) {
+  const customization = normalizeCustomization(product, input);
+  const source = customization.plates[sourceId];
+  const incompatible: { plateId: number; partKey: string }[] = [];
+  if (!source) return { customization, incompatible };
+  const plates = includedProductPlates(product);
+  for (const id of new Set(targetIds)) {
+    const plate = plates.find((entry) => entry.id === id);
+    if (!plate || id === sourceId) continue;
+    const patch: Partial<SurfaceCustomization> = {};
+    if (fields.includes('filament')) {
+      patch.colorId = source.colorId;
+      const keys = new Set(plateParts(product, plate).map((part) => part.key));
+      patch.partColors = { ...customization.plates[id].partColors };
+      for (const [key, color] of Object.entries(source.partColors)) {
+        if (keys.has(key)) patch.partColors[key] = color;
+        else incompatible.push({ plateId: id, partKey: key });
+      }
+    }
+    if (fields.includes('lettering')) Object.assign(patch, {
+      engravingText: source.engravingText, engravingFont: source.engravingFont, engravingColorId: source.engravingColorId,
+    });
+    if (fields.includes('texture')) patch.textureDataUrl = source.textureDataUrl;
+    customization.plates[id] = { ...customization.plates[id], ...patch };
+  }
+  return { customization, incompatible };
 }
 
 export function patchCustomizationSurface(

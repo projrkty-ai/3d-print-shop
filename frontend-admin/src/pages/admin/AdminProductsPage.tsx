@@ -25,6 +25,7 @@ export function AdminProductsPage() {
 
   /** Runs an API action for one product row, showing failures in a banner. */
   async function run(product: Product, action: () => Promise<unknown>) {
+    if (busyId !== null) return;
     setError(null);
     setBusyId(product.id);
     try {
@@ -137,7 +138,7 @@ export function AdminProductsPage() {
                       type="checkbox"
                       checked={product.published}
                       onChange={(e) => void togglePublished(product, e.target.checked)}
-                      disabled={busyId === product.id}
+                      disabled={busyId !== null}
                       aria-label={t("Published: {0}", product.name)}
                     />
                     <span />
@@ -151,13 +152,13 @@ export function AdminProductsPage() {
                       type="button"
                       className="btn btn--small btn--ghost"
                       onClick={() => void duplicate(product)}
-                      disabled={busyId === product.id}
+                      disabled={busyId !== null}
                     >{t("Duplicate")}</button>
                     <button
                       type="button"
                       className="btn btn--small btn--ghost btn--danger"
                       onClick={() => remove(product)}
-                      disabled={busyId === product.id}
+                      disabled={busyId !== null}
                     >{t("Delete")}</button>
                   </div>
                 </td>

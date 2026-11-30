@@ -10,11 +10,17 @@ export function AdminLayout() {
   if (!isAdmin) return <AdminSignIn />;
 
   const onOrders = pathname.startsWith('/admin/orders');
+  const onReports = pathname.startsWith('/admin/reports');
+  const onReviews = pathname.startsWith('/admin/reviews');
+  const onMedia = pathname.startsWith('/admin/media');
   return (
     <div className="admin-shell">
       <nav className="admin-tabs" aria-label={t("Admin sections")}>
-        <Link to="/admin" className={onOrders ? '' : 'is-active'} aria-current={onOrders ? undefined : 'page'}>{t("Products")}</Link>
+        <Link to="/admin" className={onOrders || onReports || onReviews || onMedia ? '' : 'is-active'} aria-current={onOrders || onReports || onReviews || onMedia ? undefined : 'page'}>{t("Products")}</Link>
         <Link to="/admin/orders" className={onOrders ? 'is-active' : ''} aria-current={onOrders ? 'page' : undefined}>{t("Orders")}</Link>
+        <Link to="/admin/reports" className={onReports ? 'is-active' : ''} aria-current={onReports ? 'page' : undefined}>{t("Reports")}</Link>
+        <Link to="/admin/reviews" className={onReviews ? 'is-active' : ''} aria-current={onReviews ? 'page' : undefined}>{t("Reviews")}</Link>
+        <Link to="/admin/media" className={onMedia ? 'is-active' : ''} aria-current={onMedia ? 'page' : undefined}>{t("Media")}</Link>
         <button type="button" className="btn btn--small btn--ghost admin-tabs__signout" onClick={signOut}>{t("Sign out")}</button>
       </nav>
       <Outlet />

@@ -101,6 +101,12 @@ describe('parseStl + analyzeMesh', () => {
 describe('prepareMeshForPreview', () => {
   const prepare = (triangles: Triangle[]) => prepareMeshForPreview(parseStl(binaryStl(triangles)));
 
+  it('rejects zero-extent geometry rather than generating NaN preview positions', () => {
+    const raw = parseStl(binaryStl([[[0, 0, 0], [0, 0, 0], [0, 0, 0]]]));
+    expect(() => prepareMeshForPreview(raw)).toThrow(MeshFileError);
+    raw.dispose();
+  });
+
   it('converts Z-up to Y-up, rests on the ground, centers and scales to 2 units', () => {
     const { geometry } = prepare(boxTriangles(20, 10, 40)); // tall along Z
     const size = geometry.boundingBox!.getSize(new THREE.Vector3());

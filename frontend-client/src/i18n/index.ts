@@ -8,7 +8,7 @@ export function getStoredLanguage(): 'en' | 'pl' {
   return resolveLanguage(import.meta.env.VITE_APP_LANGUAGE);
 }
 export function setStoredLanguage(language: 'en' | 'pl'): void {
-  try { localStorage.setItem('printforge.language', language); } catch { /* Storage unavailable. */ }
+  localStorage.setItem('printforge.language', language);
 }
 
 export const LANGUAGE = getStoredLanguage();

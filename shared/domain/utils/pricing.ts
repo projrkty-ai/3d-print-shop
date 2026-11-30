@@ -2,6 +2,7 @@ import type { ColorOption, Customization, Dimensions, PriceLine, Product, Surfac
 import { minUniformScale, scaleDimensions, scaledVolumeCm3 } from './sizing';
 import { includedProductPlates, plateParts } from './meshPlates';
 import { customizationSurfaces } from './customization';
+import { templateVolumeCm3 } from './productFeatures';
 
 export const roundCents = (value: number) => Math.round(value * 100) / 100;
 
@@ -36,15 +37,26 @@ export function engravingColor(product: Product, customization: SurfaceCustomiza
 
 /** Lowest price a customer can pay for the product (smallest size, cheapest color choice). */
 export function startingPrice(product: Product): number {
-  const smallest = sizePrice(product, scaleDimensions(product.model, minUniformScale(product.model)));
+  const scale = Math.max(minUniformScale(product.model), product.template ? 0.8 / product.template.wallMm : 0);
+  const smallest = sizePrice(product, scaleDimensions(product.model, scale));
   const deltas = product.colors.map((c) => c.priceDelta);
-  // Multi-color models can keep their file colors at no extra cost.
   const plates = includedProductPlates(product);
-  const canKeepAllOriginal = plates.length > 0
-    ? plates.every((plate) => plateParts(product, plate).length > 0)
-    : Boolean(product.mesh?.parts.length);
-  const cheapestColor = canKeepAllOriginal ? Math.min(0, ...deltas) : deltas.length ? Math.min(...deltas) : 0;
-  return roundCents(smallest.amount + cheapestColor);
+  const partCounts = plates.length > 0
+    ? plates.map((plate) => plateParts(product, plate).length)
+    : [product.mesh?.parts.length ?? 0];
+  const bodySlots = partCounts.reduce((sum, count) => sum + Math.max(1, count), 0);
+  const discounts = deltas.filter((delta) => delta < 0).sort((a, b) => a - b);
+  const filamentPrice = (slots: number) => {
+    if (discounts.length > 0) return discounts.slice(0, slots).reduce((sum, delta) => sum + delta, 0);
+    // File colors are free; single-color surfaces must select at least one offered filament.
+    return partCounts.includes(0) && deltas.length > 0 ? Math.min(...deltas) : 0;
+  };
+  let cheapest = filamentPrice(bodySlots);
+  if (product.engraving.enabled && product.engraving.colorChoice) {
+    cheapest = Math.min(cheapest,
+      filamentPrice(bodySlots + partCounts.length) + product.engraving.price + product.engraving.colorPrice);
+  }
+  return roundCents(smallest.amount + cheapest);
 }
 
 export interface PriceBreakdown {
@@ -66,6 +78,13 @@ export interface PriceLabels {
 
 export function calculatePrice(product: Product, customization: Customization, labels: PriceLabels): PriceBreakdown {
   const print = sizePrice(product, customization.dimensions);
+  if (product.template && customization.template) {
+    const baseline = templateVolumeCm3(product, product.template.minCompartments);
+    const ratio = templateVolumeCm3(product, customization.template.compartments) / baseline;
+    print.volumeCm3 *= ratio;
+    print.amount = roundCents(product.fixedFee + (product.basePrice - product.fixedFee)
+      * scaledVolumeCm3(product.model, customization.dimensions) / product.model.volumeCm3 * ratio);
+  }
   const plateCount = product.mesh?.selectedPlates.length ?? 0;
   const dimensions = labels.formatDimensions(customization.dimensions);
   const lines: PriceLine[] = [{

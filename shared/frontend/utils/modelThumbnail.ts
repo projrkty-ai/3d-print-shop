@@ -78,7 +78,7 @@ function renderThumbnail({ geometry, parts, surface }: PreparedMesh, color: stri
 }
 
 async function generateThumbnail({ url, plates, color }: ThumbnailOptions) {
-  const prepared = await loadPreparedMesh(url, { plates });
+  const prepared = await loadPreparedMesh(url, plates.length > 0 ? { plates } : {});
   return renderThumbnail(prepared, color);
 }
 

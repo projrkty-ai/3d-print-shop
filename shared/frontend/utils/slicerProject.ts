@@ -1,4 +1,4 @@
-import { invalidProjectXml, invalidTransform, plateName, missingProjectFile, missingFilamentColor, filamentName, uncoloredName, missingProjectObject } from '@app/utils/meshMessages';
+import { invalidProjectXml, invalidTransform, invalidCoordinates, plateName, missingProjectFile, missingFilamentColor, filamentName, uncoloredName, missingProjectObject } from '@app/utils/meshMessages';
 import { t } from '@app/i18n';
 import * as THREE from 'three';
 import { strFromU8, type Unzipped } from 'three/examples/jsm/libs/fflate.module.js';
@@ -88,15 +88,19 @@ function readMesh(meshEl: Element): MeshData {
   const vertexEls = elements(meshEl, 'vertex');
   const vertices = new Float32Array(vertexEls.length * 3);
   vertexEls.forEach((v, i) => {
-    vertices[i * 3] = Number(v.getAttribute('x'));
-    vertices[i * 3 + 1] = Number(v.getAttribute('y'));
-    vertices[i * 3 + 2] = Number(v.getAttribute('z'));
+    for (const [offset, axis] of ['x', 'y', 'z'].entries()) {
+      const value = v.getAttribute(axis);
+      const coordinate = value?.trim() ? Number(value) : NaN;
+      vertices[i * 3 + offset] = coordinate;
+      if (!Number.isFinite(vertices[i * 3 + offset])) throw new MeshFileError(invalidCoordinates('3MF'));
+    }
   });
   const triangleEls = elements(meshEl, 'triangle');
   const triangles = new Uint32Array(triangleEls.length * 3);
   triangleEls.forEach((triangle, i) => {
     for (let k = 0; k < 3; k++) {
-      const index = Number(triangle.getAttribute(`v${k + 1}`));
+      const value = triangle.getAttribute(`v${k + 1}`);
+      const index = value?.trim() ? Number(value) : NaN;
       if (!Number.isInteger(index) || index < 0 || index >= vertexEls.length) {
         throw new MeshFileError(t("The project contains a triangle with an invalid vertex reference."));
       }

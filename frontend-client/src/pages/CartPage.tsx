@@ -4,7 +4,7 @@ import { Link } from 'react-router';
 import { ConfigurationDetails, ItemSwatch } from '../components/ConfiguredItem';
 import { MAX_QUANTITY } from '../config';
 import { useCart } from '../store/CartContext';
-import type { Order } from '../types';
+import type { PlacedOrder } from '../types';
 import { formatPrice } from '../utils/pricing';
 import { CheckoutForm } from './CheckoutForm';
 
@@ -12,7 +12,7 @@ export function CartPage() {
   const { items, total, updateQuantity, removeItem, clear } = useCart();
   const [checkingOut, setCheckingOut] = useState(false);
   // The placed order, with the cart total it replaced (to explain any price change).
-  const [placed, setPlaced] = useState<{ order: Order; cartTotal: number } | null>(null);
+  const [placed, setPlaced] = useState<{ order: PlacedOrder; cartTotal: number } | null>(null);
 
   if (placed) return <OrderConfirmation {...placed} />;
 
@@ -39,6 +39,10 @@ export function CartPage() {
                 {item.productName}
               </Link>
               <ConfigurationDetails item={item} />
+              {!checkingOut && <Link to={`/product/${item.productId}?edit=${encodeURIComponent(item.id)}`} className="btn btn--ghost">
+                {t("Edit configuration")}
+              </Link>}
+              {item.batchId && <p className="muted">{t("Batch")}: <span className="mono">{item.batchId}</span></p>}
             </div>
             <div className="cart-item__controls">
               <input
@@ -90,13 +94,15 @@ export function CartPage() {
   );
 }
 
-function OrderConfirmation({ order, cartTotal }: { order: Order; cartTotal: number }) {
+function OrderConfirmation({ order, cartTotal }: { order: PlacedOrder; cartTotal: number }) {
   return (
     <div className="card order-confirmation" role="status">
       <h1>{t("Thank you for your order!")}</h1>
       <p>
         {t("Your order number is")} <strong className="mono">{order.number}</strong>{t(". Keep it for any questions about your order.")}
       </p>
+      <p>{t("Save this tracking code now. It will not be shown again:")} <strong className="mono">{order.trackingToken}</strong></p>
+      <p><Link to="/track-order">{t("Track your order")}</Link></p>
       <p>
         {t("Total:")} <strong>{formatPrice(order.total)}</strong>
         {order.total !== cartTotal && (

@@ -1,6 +1,7 @@
 import { t } from '../i18n';
-import type { Order, OrderStatus, Product } from '../types';
+import type { MediaLibrary, ModeratedReview, Order, OrderReport, OrderStatus, Product } from '../types';
 import { API_BASE_URL, resolveAssetUrl } from './urls';
+import type { ManufacturingPackage } from '../../../shared/domain/orderWorkflow';
 
 /** What the admin sends when creating or updating a product; the server manages id and timestamps. */
 export type ProductBody = Omit<Product, 'id' | 'createdAt' | 'updatedAt'>;
@@ -21,9 +22,11 @@ export class ApiError extends Error {
 }
 
 const TOKEN_KEY = 'printforge.adminToken';
+let memoryToken: string | null | undefined;
 
 /** Kept for the browser tab's lifetime only, so a shared computer doesn't stay signed in. */
 export function getAdminToken(): string | null {
+  if (memoryToken !== undefined) return memoryToken;
   try {
     return sessionStorage.getItem(TOKEN_KEY);
   } catch {
@@ -32,9 +35,11 @@ export function getAdminToken(): string | null {
 }
 
 export function setAdminToken(token: string | null) {
+  memoryToken = token;
   try {
     if (token) sessionStorage.setItem(TOKEN_KEY, token);
     else sessionStorage.removeItem(TOKEN_KEY);
+    memoryToken = undefined;
   } catch {
     // Storage unavailable: the token lasts until the page is reloaded.
   }
@@ -86,13 +91,23 @@ export const api = {
     return true;
   },
 
-  listProducts: (search?: string) => {
+  listProducts: async (search?: string) => {
     const params = new URLSearchParams();
     if (search?.trim()) params.set('search', search.trim());
-    return request<Product[]>('GET', `/products${params.size ? `?${params}` : ''}`);
+    const products: Product[] = [];
+    let cursor: string | undefined;
+    do {
+      if (cursor) params.set('cursor', cursor);
+      const page: Product[] = await request<Product[]>('GET', `/products${params.size ? `?${params}` : ''}`);
+      products.push(...page);
+      cursor = page.length === 100 ? page[page.length - 1].id : undefined;
+    } while (cursor);
+    return products;
   },
   createProduct: (product: ProductBody) => request<Product>('POST', '/products', { json: product }),
-  updateProduct: (id: string, product: ProductBody) => request<Product>('PUT', productPath(id), { json: product }),
+  getProduct: (id: string) => request<Product>('GET', productPath(id)),
+  updateProduct: (id: string, product: ProductBody) =>
+    request<Product>('PUT', productPath(id), { json: { ...product, revision: product.revision ?? 1 } }),
   deleteProduct: (id: string) => request<void>('DELETE', productPath(id)),
 
   uploadModelFile: (file: File) =>
@@ -104,17 +119,39 @@ export const api = {
     request<{ url: string }>('POST', '/media-files', {
       body: file, headers: { 'Content-Type': 'application/octet-stream' },
     }),
+  listMedia: () => request<MediaLibrary>('GET', '/media-files'),
 
   logoutAdmin: () => request<void>('POST', '/admin/logout'),
-  listOrders: (status?: OrderStatus, search?: string) => {
+  listOrders: async (status?: OrderStatus, search?: string) => {
     const params = new URLSearchParams();
     if (status) params.set('status', status);
     if (search?.trim()) params.set('search', search.trim());
-    return request<Order[]>('GET', `/orders${params.size ? `?${params}` : ''}`);
+    const orders: Order[] = [];
+    let cursor: string | undefined;
+    do {
+      if (cursor) params.set('cursor', cursor);
+      const page: Order[] = await request<Order[]>('GET', `/orders${params.size ? `?${params}` : ''}`);
+      orders.push(...page);
+      cursor = page.length === 500 ? page[page.length - 1].id : undefined;
+    } while (cursor);
+    return orders;
   },
   getOrder: (id: string) => request<Order>('GET', orderPath(id)),
-  updateOrder: (id: string, changes: Partial<Pick<Order, 'status' | 'adminNote'>>) =>
+  getOrderReport: (from: string, to: string) => {
+    const params = new URLSearchParams();
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    return request<OrderReport>('GET', `/reports/orders${params.size ? `?${params}` : ''}`);
+  },
+  listReviews: () => request<ModeratedReview[]>('GET', '/reviews/moderation'),
+  moderateReview: (id: string, status: 'approved' | 'rejected') =>
+    request<ModeratedReview>('PATCH', `/reviews/${encodeURIComponent(id)}`, { json: { status } }),
+  updateOrder: (id: string, changes: Partial<Pick<Order, 'status' | 'adminNote' | 'trackingUrl'>> & { revision: number; correction?: boolean; note?: string }) =>
     request<Order>('PATCH', orderPath(id), { json: changes }),
+  orderWorkflow: (id: string, action: Record<string, unknown>) =>
+    request<Order>('POST', `${orderPath(id)}/workflow`, { json: action }),
+  manufacturingPackage: (id: string, remakeId?: string) =>
+    request<ManufacturingPackage>('GET', `${orderPath(id)}${remakeId ? `/remakes/${encodeURIComponent(remakeId)}` : ''}/package`),
   deleteOrder: (id: string) => request<void>('DELETE', orderPath(id)),
 };
 

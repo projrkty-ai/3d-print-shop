@@ -124,11 +124,12 @@ const MM_PER_3MF_UNIT: Record<string, number> = {
   foot: 304.8,
   meter: 1000,
 };
+const MAX_UNPACKED_3MF_BYTES = 256 * 1024 * 1024;
 
 /** The archive's main model file, as named in its package relationships. */
 function rootModelPath(files: Unzipped): string | undefined {
   const rels = files['_rels/.rels'] ? strFromU8(files['_rels/.rels']) : '';
-  return /Target="\/?([^"]+\.model)"/i.exec(rels)?.[1] ?? Object.keys(files).find((name) => /^3D\/[^/]+\.model$/i.test(name));
+  return /\bTarget\s*=\s*(['"])\/?([^'"]+\.model)\1/i.exec(rels)?.[2] ?? Object.keys(files).find((name) => /^3D\/[^/]+\.model$/i.test(name));
 }
 
 /**
@@ -140,7 +141,7 @@ function read3mfUnitScale(files: Unzipped, rootPath: string | undefined): number
   if (!root) return 1;
   // The <model> element opens the document; its attributes are within the first few KB.
   const head = strFromU8(root.subarray(0, 64 * 1024));
-  const unit = /<model\b[^>]*?\bunit\s*=\s*"([a-z]+)"/i.exec(head)?.[1]?.toLowerCase() ?? 'millimeter';
+  const unit = /<(?:[\w.-]+:)?model\b[^>]*?\bunit\s*=\s*(['"])([^'"]*)\1/i.exec(head)?.[2]?.trim().toLowerCase() ?? 'millimeter';
   const scale = MM_PER_3MF_UNIT[unit];
   if (scale === undefined) throw new MeshFileError(unsupportedUnit(unit));
   return scale;
@@ -163,7 +164,19 @@ export function parse3mf(data: ArrayBuffer, { plate, plates }: ParseOptions = {}
   let group: THREE.Group;
   let unitScale: number;
   try {
-    const files = unzipSync(new Uint8Array(data), {
+    const archive = new Uint8Array(data);
+    let unpackedBytes = 0;
+    unzipSync(archive, {
+      filter: (file) => {
+        // Check all entries: the standard 3MF loader also unpacks textures and other resources.
+        unpackedBytes += file.originalSize;
+        if (!Number.isSafeInteger(unpackedBytes) || unpackedBytes > MAX_UNPACKED_3MF_BYTES) {
+          throw new MeshFileError(t("The unpacked 3MF archive is too large (maximum 256 MB)."));
+        }
+        return false;
+      },
+    });
+    const files = unzipSync(archive, {
       filter: (file) => /\.(model|rels|config)$/i.test(file.name) || /^Metadata\/.*\.png$/i.test(file.name),
     });
     const rootPath = rootModelPath(files);
@@ -263,6 +276,7 @@ function buildSlicerProject(files: Unzipped, rootPath: string, unitScale: number
   const project = parseSlicerProject(files, rootPath, plate);
   const { geometry } = project;
   if (geometry.getAttribute('position').count === 0) {
+    geometry.dispose();
     throw new MeshFileError(t("No printable objects found in this project."));
   }
   if (unitScale !== 1) geometry.scale(unitScale, unitScale, unitScale);
@@ -406,7 +420,11 @@ export function prepareMeshForPreview(source: THREE.BufferGeometry): PreparedMes
     const center = box.getCenter(new THREE.Vector3());
     g.translate(-center.x, -box.min.y, -center.z);
     const size = box.getSize(new THREE.Vector3());
-    const scale = PREVIEW_SIZE / Math.max(size.x, size.y, size.z);
+    const largest = Math.max(size.x, size.y, size.z);
+    if (!Number.isFinite(largest) || largest <= 0) {
+      throw new MeshFileError(t("The model has no measurable geometry for a preview."));
+    }
+    const scale = PREVIEW_SIZE / largest;
     g.scale(scale, scale, scale);
     g.computeVertexNormals(); // non-indexed → flat face normals
 

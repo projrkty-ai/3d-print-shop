@@ -65,23 +65,30 @@ const SHAPES: Record<PreviewShape, ShapeSpec> = {
   },
 };
 
-function useLoadedImage(src: string | null): HTMLImageElement | null {
-  const [image, setImage] = useState<HTMLImageElement | null>(null);
+function useLoadedImage(src: string | null) {
+  const [state, setState] = useState<{ src: string | null; image: HTMLImageElement | null; error: string | null }>({
+    src: null, image: null, error: null,
+  });
   useEffect(() => {
-    if (!src) {
-      setImage(null);
-      return;
-    }
+    setState({ src, image: null, error: null });
+    if (!src) return;
     let cancelled = false;
     const img = new Image();
-    img.onload = () => !cancelled && setImage(img);
-    img.onerror = () => !cancelled && setImage(null);
+    img.onload = () => {
+      if (!cancelled) setState({ src, image: img, error: null });
+    };
+    img.onerror = () => {
+      if (cancelled) return;
+      const message = t("The file could not be read as an image.");
+      logPreviewError(new Error(message));
+      setState({ src, image: null, error: message });
+    };
     img.src = src;
     return () => {
       cancelled = true;
     };
   }, [src]);
-  return image;
+  return state.src === src ? state : { src, image: null, error: null };
 }
 
 /** A canvas-backed color map + bump map pair that is repainted in place. */
@@ -179,11 +186,12 @@ interface AppearanceProps {
   decorationLayout?: DecorationLayout;
 }
 
-interface SurfaceMeshProps extends Omit<AppearanceProps, 'color'> {
+interface SurfaceMeshProps extends Omit<AppearanceProps, 'color' | 'textureDataUrl'> {
   geometry: THREE.BufferGeometry;
   spec: SurfaceSpec;
   /** Color of each part (indexed by `spec.slotParts`); single-color meshes pass one color. */
   colors: string[];
+  image: HTMLImageElement | null;
 }
 
 /** Renders geometry in its filament color(s), with the engraving and picture texture painted on. */
@@ -195,10 +203,9 @@ function SurfaceMesh({
   engravingText,
   engravingFont,
   engravingColor = null,
-  textureDataUrl,
+  image,
   decorationLayout,
 }: SurfaceMeshProps) {
-  const image = useLoadedImage(textureDataUrl);
   const front = useSurfaceTextures();
   const side = useSurfaceTextures();
   const engraving = useEngravingColorUniforms();
@@ -265,7 +272,7 @@ function SurfaceMesh({
   );
 }
 
-function ShapeModel({ shape, color, ...appearance }: AppearanceProps & { shape: PreviewShape }) {
+function ShapeModel({ shape, color, ...appearance }: Omit<AppearanceProps, 'textureDataUrl'> & { shape: PreviewShape; image: HTMLImageElement | null }) {
   const spec = SHAPES[shape];
   const geometry = useMemo(() => spec.createGeometry(), [spec]);
   useEffect(() => () => geometry.dispose(), [geometry]);
@@ -291,7 +298,7 @@ function useMeshFile(url: string | null | undefined, plate: number | null, plate
     let cancelled = false;
     let prepared: PreparedMesh | null = null;
     setState({ status: 'loading' });
-    loadPreparedMesh(url, { plate, plates: platesKey === undefined ? undefined : platesKey.split(',').map(Number) })
+    loadPreparedMesh(url, { plate, plates: platesKey ? platesKey.split(',').map(Number) : undefined })
       .then((loaded) => {
         if (cancelled) {
           loaded.geometry.dispose();
@@ -343,7 +350,8 @@ export function ProductPreview({
   ...appearance
 }: ProductPreviewProps) {
   const mesh = useMeshFile(meshUrl, meshPlate, meshPlates);
-  const { color, ...surfaceAppearance } = appearance;
+  const { color, textureDataUrl, ...surfaceAppearance } = appearance;
+  const texture = useLoadedImage(textureDataUrl);
   const meshColors =
     mesh.status === 'ready' && mesh.mesh.parts.length > 0
       ? mesh.mesh.parts.map((part) => partColors?.[part.key] ?? part.color)
@@ -357,9 +365,9 @@ export function ProductPreview({
         <directionalLight position={[-4, 2, 4]} intensity={0.9} />
         <directionalLight position={[-3, 3, -4]} intensity={0.5} />
         {mesh.status === 'ready' && (
-          <SurfaceMesh geometry={mesh.mesh.geometry} spec={mesh.mesh.surface} colors={meshColors} {...surfaceAppearance} />
+          <SurfaceMesh geometry={mesh.mesh.geometry} spec={mesh.mesh.surface} colors={meshColors} image={texture.image} {...surfaceAppearance} />
         )}
-        {(mesh.status === 'none' || mesh.status === 'error') && <ShapeModel shape={shape} {...appearance} />}
+        {(mesh.status === 'none' || mesh.status === 'error') && <ShapeModel shape={shape} color={color} image={texture.image} {...surfaceAppearance} />}
         <ContactShadows position={[0, GROUND_Y, 0]} opacity={0.45} scale={6} blur={2.4} far={3} />
         <OrbitControls
           enablePan={false}
@@ -375,6 +383,7 @@ export function ProductPreview({
       {mesh.status === 'error' && (
         <p className="preview__status preview__status--error">{mesh.message} {t("Showing a generic shape instead.")}</p>
       )}
+      {texture.error && <p className="preview__status preview__status--error" role="alert">{texture.error}</p>}
       <p className="preview__hint">{t("Drag to rotate · scroll to zoom")}</p>
     </div>
   );

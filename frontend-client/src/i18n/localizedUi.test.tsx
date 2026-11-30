@@ -55,14 +55,15 @@ describe('localized customer UI', () => {
     const { CheckoutForm } = await import('../pages/CheckoutForm');
     await act(async () => root.render(<MemoryRouter><CheckoutForm items={[]} onPlaced={vi.fn()} onCancel={vi.fn()} /></MemoryRouter>));
     expect(container.querySelector('h2')?.textContent).toBe('Zamówienie');
-    expect(container.querySelector('button[type="submit"]')?.textContent).toBe('Złóż zamówienie');
+    expect(container.querySelector('button[type="submit"]')?.textContent).toBe('Sprawdź ceny');
     expect(container.textContent).toContain('Imię i nazwisko');
     expect(container.textContent).toContain('Kod pocztowy');
+    expect(container.querySelector('option[value="PL"]')?.textContent).toBe('Polska');
     expect(container.textContent).not.toContain('Full name');
     language = 'en';
     await act(async () => root.render(<MemoryRouter><CheckoutForm items={[]} onPlaced={vi.fn()} onCancel={vi.fn()} /></MemoryRouter>));
     expect(container.querySelector('h2')?.textContent).toBe('Checkout');
-    expect(container.querySelector('button[type="submit"]')?.textContent).toBe('Place order');
+    expect(container.querySelector('button[type="submit"]')?.textContent).toBe('Review prices');
   });
 
   it('localizes configurator labels and accessible names without changing input behavior', async () => {

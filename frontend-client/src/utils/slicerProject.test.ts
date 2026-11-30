@@ -92,6 +92,32 @@ function project({
 }
 
 describe('slicer projects', () => {
+  it('rejects oversized archive entries before allocating their unpacked contents', () => {
+    const data = project();
+    const view = new DataView(data);
+    for (let offset = 0; offset + 46 <= data.byteLength; offset++) {
+      if (view.getUint32(offset, true) === 0x02014b50) {
+        view.setUint32(offset + 24, 256 * 1024 * 1024 + 1, true);
+        break;
+      }
+    }
+    expect(() => parse3mf(data)).toThrow('The unpacked 3MF archive is too large (maximum 256 MB).');
+  });
+
+  it('checks the combined archive budget before unpacking any individually allowed entry', () => {
+    const data = project();
+    const view = new DataView(data);
+    let entries = 0;
+    for (let offset = 0; offset + 46 <= data.byteLength && entries < 2; offset++) {
+      if (view.getUint32(offset, true) === 0x02014b50) {
+        view.setUint32(offset + 24, 128 * 1024 * 1024 + 1, true);
+        entries++;
+      }
+    }
+    expect(entries).toBe(2);
+    expect(() => parse3mf(data)).toThrow('The unpacked 3MF archive is too large (maximum 256 MB).');
+  });
+
   it('combines selected plates, summing volume without treating the preview layout as print dimensions', () => {
     const geometry = parse3mf(project(), { plates: [1, 2] });
     const analysis = analyzeMesh(geometry);
@@ -219,6 +245,47 @@ describe('slicer projects', () => {
 
   it('converts the project unit to millimeters', () => {
     expect(analyzeMesh(parse3mf(project({ unit: 'centimeter' }))).widthMm).toBe(100);
+  });
+
+  it('reads single-quoted model units before applying project transforms', () => {
+    const file = project({
+      files: {
+        '3D/3dmodel.model': bytes(`<model unit='centimeter' xmlns="${CORE}" xmlns:p="${PRODUCTION}">
+          <resources><object id="2"><components><component p:path="/3D/Objects/cube.model" objectid="1"/></components></object></resources>
+          <build><item objectid="2"/></build>
+        </model>`),
+      },
+    });
+    const geometry = parse3mf(file);
+    expect(analyzeMesh(geometry).widthMm).toBe(100);
+    geometry.dispose();
+  });
+
+  it('resolves a single-quoted package relationship to a non-default root path', () => {
+    const file = project({
+      files: {
+        '_rels/.rels': bytes("<Relationships><Relationship Target='/Models/root.model'/></Relationships>"),
+        'Models/root.model': bytes(`<model unit='centimeter' xmlns="${CORE}" xmlns:p="${PRODUCTION}">
+          <resources><object id="2"><components><component p:path="/3D/Objects/cube.model" objectid="1"/></components></object></resources>
+          <build><item objectid="2"/></build>
+        </model>`),
+      },
+    });
+    const geometry = parse3mf(file);
+    expect(analyzeMesh(geometry).widthMm).toBe(100);
+    geometry.dispose();
+  });
+
+  it.each([
+    boxMesh(10, 10, 10).replace('x="0"', ''),
+    boxMesh(10, 10, 10).replace('x="0"', 'x=""'),
+    boxMesh(10, 10, 10).replace('x="0"', 'x="invalid"'),
+    boxMesh(10, 10, 10).replace('v1="0"', ''),
+    boxMesh(10, 10, 10).replace('v1="0"', 'v1=""'),
+  ])('rejects missing or invalid mesh coordinates and references', (mesh) => {
+    expect(() => parse3mf(project({
+      files: { '3D/Objects/cube.model': bytes(objectFile(mesh)) },
+    }))).toThrow(MeshFileError);
   });
 
   it('explains missing object files', () => {

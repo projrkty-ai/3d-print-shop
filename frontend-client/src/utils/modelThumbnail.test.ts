@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { strToU8, zipSync } from 'three/examples/jsm/libs/fflate.module.js';
+import { strToU8, unzipSync, zipSync } from 'three/examples/jsm/libs/fflate.module.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadModelBuffer } from '../api/client';
 
@@ -64,6 +64,14 @@ afterEach(() => {
 });
 
 describe('real model thumbnails', () => {
+  it('renders slicer projects without a plate list when no plate selection is supplied', async () => {
+    const files = unzipSync(new Uint8Array(file('star-vase-project.3mf')));
+    delete files['Metadata/model_settings.config'];
+    vi.mocked(loadModelBuffer).mockResolvedValue(zipSync(files).buffer);
+    const { modelThumbnail } = await import('./modelThumbnail');
+    await expect(modelThumbnail({ ...options, url: '/models/unplated-project.3mf' })).resolves.toBe(png);
+  }, 60_000);
+
   it('renders the real STL in the default filament color and frames the entire model', async () => {
     const { modelThumbnail } = await import('./modelThumbnail');
     const geometryDisposed = vi.fn();

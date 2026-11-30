@@ -1,11 +1,13 @@
 import { t } from '../i18n';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api, ApiError } from '../api/client';
-import type { CartItem, Customer, Order } from '../types';
+import type { CartItem, Customer, PlacedOrder, PricingPreview } from '../types';
+import { formatPrice } from '../utils/pricing';
+import { canonicalJson } from '../../../shared/domain/utils/canonicalJson';
 
 interface Props {
   items: CartItem[];
-  onPlaced: (order: Order) => void;
+  onPlaced: (order: PlacedOrder) => void;
   onCancel: () => void;
 }
 
@@ -36,28 +38,45 @@ export function CheckoutForm({ items, onPlaced, onCancel }: Props) {
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
+  const [review, setReview] = useState<PricingPreview | null>(null);
+  useEffect(() => { setReview(null); }, [items]);
 
-  const setField = (field: 'name' | 'email' | 'phone', value: string) => setCustomer((c) => ({ ...c, [field]: value }));
+  const setField = (field: 'name' | 'email' | 'phone', value: string) => { setReview(null); setCustomer((c) => ({ ...c, [field]: value })); };
   const setAddress = (field: keyof Customer['address'], value: string) =>
-    setCustomer((c) => ({ ...c, address: { ...c.address, [field]: value } }));
+    { setReview(null); setCustomer((c) => ({ ...c, address: { ...c.address, [field]: value } })); };
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
-    try {
-      const order = await api.createOrder({
+    const input = {
         customer: {
           ...customer,
           // Optional fields are left out rather than sent empty.
           phone: customer.phone?.trim() || undefined,
           address: { ...customer.address, line2: customer.address.line2?.trim() || undefined },
         },
-        items: items.map(({ productId, customization, quantity }) => ({ productId, customization, quantity })),
+        items: items.map(({ productId, customization, quantity, batchId }) => ({ productId, customization, quantity, ...(batchId && { batchId }) })),
         customerNote: note.trim() || undefined,
-      });
+    };
+    try {
+      if (!review) {
+        setReview(await api.previewOrder(input));
+        setSubmitting(false);
+        return;
+      }
+      const order = await api.createOrder({ ...input, pricingDigest: review.digest });
       onPlaced(order);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setReview(null);
+        try { setReview(await api.previewOrder(input)); }
+        catch (previewError) {
+          setError(previewError instanceof ApiError ? previewError : new ApiError(0, t("Could not place the order.")));
+          setSubmitting(false);
+          return;
+        }
+      }
       setError(err instanceof ApiError ? err : new ApiError(0, t("Could not place the order.")));
       setSubmitting(false);
     }
@@ -69,34 +88,34 @@ export function CheckoutForm({ items, onPlaced, onCancel }: Props) {
       <h2>{t("Checkout")}</h2>
       <div className="checkout__grid">
         <Field label={t("Full name")}>
-          <input required value={customer.name} onChange={(e) => setField('name', e.target.value)} autoComplete="name" />
+          <input disabled={submitting} required value={customer.name} onChange={(e) => setField('name', e.target.value)} autoComplete="name" />
         </Field>
         <Field label={t("Email")}>
-          <input required type="email" value={customer.email} onChange={(e) => setField('email', e.target.value)} autoComplete="email" />
+          <input disabled={submitting} required type="email" value={customer.email} onChange={(e) => setField('email', e.target.value)} autoComplete="email" />
         </Field>
         <Field label={t("Phone (optional)")}>
-          <input type="tel" value={customer.phone} onChange={(e) => setField('phone', e.target.value)} autoComplete="tel" inputMode="tel" pattern="[+0-9 ()-]{5,40}" />
+          <input disabled={submitting} type="tel" value={customer.phone} onChange={(e) => setField('phone', e.target.value)} autoComplete="tel" inputMode="tel" pattern="[+0-9 ()-]{5,40}" />
         </Field>
         <Field label={t("Address")} wide>
-          <input required value={address.line1} onChange={(e) => setAddress('line1', e.target.value)} autoComplete="address-line1" />
+          <input disabled={submitting} required value={address.line1} onChange={(e) => setAddress('line1', e.target.value)} autoComplete="address-line1" />
         </Field>
         <Field label={t("Apartment, suite, etc. (optional)")} wide>
-          <input value={address.line2} onChange={(e) => setAddress('line2', e.target.value)} autoComplete="address-line2" />
+          <input disabled={submitting} value={address.line2} onChange={(e) => setAddress('line2', e.target.value)} autoComplete="address-line2" />
         </Field>
         <Field label={t("City")}>
-          <input required value={address.city} onChange={(e) => setAddress('city', e.target.value)} autoComplete="address-level2" />
+          <input disabled={submitting} required value={address.city} onChange={(e) => setAddress('city', e.target.value)} autoComplete="address-level2" />
         </Field>
         <Field label={t("Postal code")}>
-          <input required value={address.postalCode} onChange={(e) => setAddress('postalCode', e.target.value)} autoComplete="postal-code" />
+          <input disabled={submitting} required value={address.postalCode} onChange={(e) => setAddress('postalCode', e.target.value)} autoComplete="postal-code" />
         </Field>
         <Field label={t("Country")}>
-          <select required value={address.country} onChange={(e) => setAddress('country', e.target.value)} autoComplete="country-name">
+          <select disabled={submitting} required value={address.country} onChange={(e) => setAddress('country', e.target.value)} autoComplete="country">
             <option value="">{t("Select country")}</option>
-            {COUNTRIES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+            {COUNTRIES.map(([code, name]) => <option key={code} value={code}>{t(name)}</option>)}
           </select>
         </Field>
         <Field label={t("Note for the workshop (optional)")} wide>
-          <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} />
+          <textarea disabled={submitting} rows={3} value={note} onChange={(e) => { setReview(null); setNote(e.target.value); }} maxLength={1000} />
         </Field>
       </div>
 
@@ -112,14 +131,28 @@ export function CheckoutForm({ items, onPlaced, onCancel }: Props) {
           )}
         </div>
       )}
+      {review && <section aria-label={t('Review authoritative prices')}>
+        <h3>{t('Review authoritative prices')}</h3>
+        {review.items.map((line, index) => <div key={index}>
+          <strong>{line.productName}</strong> {line.quantity} x {formatPrice(line.unitPrice)}
+          {items[index]?.unitPrice !== line.unitPrice && <p role="alert">
+            {t('Price changed:')} {formatPrice(items[index]?.unitPrice ?? 0)} - {formatPrice(line.unitPrice)}
+          </p>}
+          {canonicalJson(items[index]?.customization) !== canonicalJson(line.customization) && <p role="alert">
+            {t('Product choices changed. Return to the cart and review this configuration before ordering.')}
+          </p>}
+        </div>)}
+        <p><strong>{t('Total:')} {formatPrice(review.total)}</strong></p>
+        <p>{t('Confirm these server-validated prices. Any later change requires another review.')}</p>
+      </section>}
 
       <p className="muted">{t("No payment is taken online — the shop will contact you to confirm the order and arrange payment.")}</p>
       <div className="checkout__actions">
         <button type="button" className="btn btn--ghost" onClick={onCancel} disabled={submitting}>
           {t("Back")}
         </button>
-        <button type="submit" className="btn btn--primary btn--large" disabled={submitting}>
-          {submitting ? t("Placing order…") : t("Place order")}
+        <button type="submit" className="btn btn--primary btn--large" disabled={submitting || !!review?.items.some((line, index) => canonicalJson(items[index]?.customization) !== canonicalJson(line.customization))}>
+          {submitting ? t("Placing order…") : review ? t("Confirm and place order") : t("Review prices")}
         </button>
       </div>
     </form>
