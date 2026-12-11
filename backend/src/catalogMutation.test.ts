@@ -1,11 +1,9 @@
-import { MongoClient } from 'mongodb';
 import { expect, it } from 'vitest';
 import { withCatalogMutation } from './catalogMutation';
-import { openDatabase } from './db';
+import { openTestStorage } from './storage/testStorage';
 
 it('serializes catalog work and releases coordination after a failed mutation', async () => {
-  const client = new MongoClient('mongodb://localhost:27017');
-  const db = openDatabase(client.db('coordination'));
+  const { storage: db, stop } = await openTestStorage('coordination');
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   const events: string[] = [];
@@ -25,6 +23,6 @@ it('serializes catalog work and releases coordination after a failed mutation', 
     await expect(withCatalogMutation(db, async () => 'recovered')).resolves.toBe('recovered');
   } finally {
     release();
-    await client.close();
+    await stop();
   }
 });

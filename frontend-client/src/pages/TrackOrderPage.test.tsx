@@ -22,7 +22,7 @@ it('submits the tracking code, renders the limited summary and handles a failed 
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   getProducts.mockReturnValue([]);
   const track = vi.spyOn(api, 'trackOrder').mockResolvedValueOnce({
-    number: 'PF-123', status: 'printing', createdAt: '2026-01-01', currency: 'USD', total: 10,
+    number: 'PF-123', source: 'catalog', priceMode: 'fixed', status: 'printing', createdAt: '2026-01-01', currency: 'USD', total: 15, handlingFee: 5,
     trackingUrl: 'https://carrier.example/123',
     items: [{ productName: 'Vase', quantity: 1, lineTotal: 10 }],
   }).mockRejectedValueOnce(new ApiError(404, 'Not found'));
@@ -44,6 +44,8 @@ it('submits the tracking code, renders the limited summary and handles a failed 
   expect(track).toHaveBeenCalledWith('PF-123', 'A'.repeat(43));
   expect(container.textContent).toContain('Printing');
   expect(container.textContent).toContain('Vase');
+  expect(container.textContent).toContain('Handling fee per order: $5.00');
+  expect(container.textContent).toContain('Total: $15.00');
   expect(container.querySelector<HTMLAnchorElement>('a[href="https://carrier.example/123"]')?.rel).toContain('noreferrer');
   await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
   expect(container.textContent).toContain('Order not found.');
@@ -57,7 +59,7 @@ it('reorders the verified snapshot at current prices', async () => {
   const product = { ...createSeedProducts()[0], published: true };
   getProducts.mockReturnValue([product]);
   vi.spyOn(api, 'trackOrder').mockResolvedValue({
-    number: 'PF-123', status: 'delivered', createdAt: '2026-01-01', currency: 'USD', total: 10,
+    number: 'PF-123', source: 'catalog', priceMode: 'fixed', handlingFee: 0, status: 'delivered', createdAt: '2026-01-01', currency: 'USD', total: 10,
     items: [{ productName: product.name, quantity: 2, lineTotal: 10 }],
   });
   const reorder = vi.spyOn(api, 'reorderItems').mockResolvedValue([
@@ -100,7 +102,7 @@ it('approves only the displayed proof version using verified POST credentials an
   const workflow = { revision: 4, proofRequired: true, defectWindowDays: 30, defects: [],
     proof: { version: 2, createdAt: '2026-01-01', description: 'Exact lettering arrangement' } };
   vi.spyOn(api, 'trackOrder').mockResolvedValue({
-    number: 'PF-123', status: 'paid', createdAt: '2026-01-01', currency: 'USD', total: 10,
+    number: 'PF-123', source: 'catalog', priceMode: 'fixed', handlingFee: 0, status: 'paid', createdAt: '2026-01-01', currency: 'USD', total: 10,
     items: [{ productName: 'Vase', quantity: 1, lineTotal: 10 }], workflow,
   });
   const approve = vi.spyOn(api, 'orderWorkflow').mockResolvedValue({
@@ -122,6 +124,30 @@ it('approves only the displayed proof version using verified POST credentials an
   await act(async () => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Approve this proof version')?.click());
   expect(approve).toHaveBeenCalledWith('PF-123', 'A'.repeat(43), { action: 'proof', version: 2, outcome: 'approved', comment: '', revision: 4 });
   expect(container.textContent).toContain('Your decision for this exact version: approved');
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+it.each([
+  ['upload', 'received', 'CP-1', 'bracket.stl', 'Waiting for a quote'],
+  ['project', 'received', 'PJ-1', 'Wall hook', 'Waiting for a quote'],
+  ['printOnDemand', 'rejected', 'PJ-2', 'Planter', 'No price was set'],
+] as const)('tracks an order of source %s without a price, offering no reorder', async (source, status, number, productName, total) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  getProducts.mockReturnValue([]);
+  vi.spyOn(api, 'trackOrder').mockResolvedValue({
+    number, source, status, priceMode: 'quote', createdAt: '2026-01-01', currency: 'USD', handlingFee: 5, total: null,
+    items: [{ productName, quantity: 2, lineTotal: null }],
+  });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<MemoryRouter><TrackOrderPage /></MemoryRouter>));
+  await act(async () => container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  expect(container.querySelector('li')?.textContent).toBe(`2 × ${productName}`);
+  expect(container.textContent).toContain(`Total: ${total}`);
+  expect(container.textContent).not.toContain('$0.00');
+  expect(container.textContent).not.toContain('Add order to cart');
   await act(async () => root.unmount());
   container.remove();
 });

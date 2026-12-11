@@ -1,11 +1,16 @@
 import { createValidation } from '../../domain/utils/validation';
-import { modelDimensionError, modelVolumeError, colorNameError, colorHexError, colorPriceError, colorPartNameError, engravingMaxLinesError, engravingLinesError, engravingLengthError } from '@app/utils/sharedMessages';
+import { modelDimensionError, modelVolumeError, colorNameError, colorHexError, colorPriceError, colorPartNameError, engravingMaxLinesError, engravingLinesError, engravingLengthError, extrudedLengthError, extrudedLinesError, textureImageError, textureNameError } from '@app/utils/sharedMessages';
 import { t } from '@app/i18n';
 import { AXIS_LABELS } from '@app/utils/sizing';
 import { decorationLayoutErrors } from '@app/utils/decorationLayout';
+import { slicingErrors } from '@app/utils/printVariants';
+import { scalingErrors } from '@app/utils/scaling';
 
-export const { customizationEngravingErrors, validateProduct, validateEngraving } = createValidation({
-  axisLabels: AXIS_LABELS, decorationLayoutErrors,
+export const {
+  customizationEngravingErrors, customizationExtrudedTextErrors, customizationTextureErrors,
+  validateProduct, validateEngraving, validateExtrudedText,
+} = createValidation({
+  axisLabels: AXIS_LABELS, decorationLayoutErrors, scalingErrors, slicingErrors,
   productFeatureError: (message) => t(message),
   modelDimensionError, modelVolumeError, colorNameError, colorHexError, colorPriceError,
   colorPartNameError, engravingMaxLinesError, engravingLinesError, engravingLengthError,
@@ -29,4 +34,12 @@ export const { customizationEngravingErrors, validateProduct, validateEngraving 
   texturePrice: t("Texture price must be 0 or more."),
   singleLine: t("Engraving must fit on a single line."),
   engravingCharacters: t("Use letters, numbers, spaces and basic punctuation (. , ! ? ' & - # @ : +) only."),
+  textureName: textureNameError, textureImage: textureImageError,
+  textureIds: t("Each shop texture needs a unique id."),
+  textureSource: t("Offer at least one shop texture or let customers upload their own picture."),
+  textureUnavailable: t("The chosen texture is no longer available. Please configure the product again."),
+  customTextureUnavailable: t("Your own texture pictures are no longer accepted for this product. Please configure it again."),
+  extrudedDefault: t("3D lettering suggested text:"),
+  extrudedLines: extrudedLinesError, extrudedLength: extrudedLengthError,
+  extrudedCharacters: t("3D lettering supports Latin letters (including accents), numbers, spaces and basic punctuation (. , ! ? ' & - # @ : +) only."),
 });

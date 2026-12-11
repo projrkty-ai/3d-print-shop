@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
 import { createSeedProducts } from '../data/seedProducts';
 import { CatalogPage } from './CatalogPage';
-import { startingPrice } from '../utils/pricing';
+import { defaultPrice } from '../utils/pricing';
 
 const { getProducts } = vi.hoisted(() => ({ getProducts: vi.fn() }));
 vi.mock('../store/ProductsContext', () => ({
@@ -19,7 +19,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('filters by minimum starting price', async () => {
+it('filters by the minimum price shown on the cards', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const product = { ...createSeedProducts()[0], published: true };
   getProducts.mockReturnValue([product]);
@@ -31,10 +31,13 @@ it('filters by minimum starting price', async () => {
   const input = container.querySelector<HTMLInputElement>('[aria-label="Minimum price"]')!;
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
   if (!setter) throw new Error('Value setter unavailable');
-  await act(async () => {
-    setter.call(input, String(startingPrice(product) + 1));
+  const atLeast = (price: number) => act(async () => {
+    setter.call(input, String(price));
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  await atLeast(defaultPrice(product));
+  expect(container.querySelector('.product-card')).not.toBeNull();
+  await atLeast(defaultPrice(product) + 1);
   expect(container.querySelector('.product-card')).toBeNull();
   await act(async () => root.unmount());
   container.remove();

@@ -69,4 +69,14 @@ describe('isCart', () => {
       addedAt: '2026-01-01T00:00:00.000Z',
     }])).toBe(true);
   });
+
+  it('accepts items of older storefronts without choices per plate or part', () => {
+    const { plates: _plates, partColors: _partColors, ...customization } = defaultCustomization(createSeedProducts()[0]);
+    const item = {
+      id: 'item', productId: 'product', productName: 'Product', sizeLabel: 'Small', colorName: 'Black', colorHex: '#000000',
+      unitPrice: 10, quantity: 1, addedAt: '2026-01-01', customization, plates: [{ id: 1, name: 'Base', objectCount: 1 }],
+    };
+    expect(isCart([item])).toBe(true);
+    expect(isCart([{ ...item, customization: { ...customization, plates: 'none' } }])).toBe(false);
+  });
 });

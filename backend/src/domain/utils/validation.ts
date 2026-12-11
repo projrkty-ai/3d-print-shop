@@ -2,9 +2,14 @@ import { createValidation } from '../../../../shared/domain/utils/validation';
 import { t, tText } from '../../i18n';
 import { AXIS_LABELS } from './sizing';
 import { decorationLayoutErrors } from './decorationLayout';
+import { slicingErrors } from './printVariants';
+import { scalingErrors } from './scaling';
 
-export const { customizationEngravingErrors, validateProduct, validateEngraving } = createValidation({
-  axisLabels: AXIS_LABELS, decorationLayoutErrors,
+export const {
+  customizationEngravingErrors, customizationExtrudedTextErrors, customizationTextureErrors,
+  validateProduct, validateEngraving, validateExtrudedText,
+} = createValidation({
+  axisLabels: AXIS_LABELS, decorationLayoutErrors, scalingErrors, slicingErrors,
   productFeatureError: tText,
   modelDimensionError: (label, min, max) => t('modelDimension', label, min, max),
   modelVolumeError: (volume, box) => t('excessiveVolume', volume, box.toFixed(1)),
@@ -35,4 +40,14 @@ export const { customizationEngravingErrors, validateProduct, validateEngraving 
   texturePrice: t('texturePrice'),
   singleLine: t('singleLine'),
   engravingCharacters: t('engravingCharacters'),
+  textureName: (index) => t('textureName', index),
+  textureImage: (name) => t('textureImage', name),
+  textureIds: t('textureIds'),
+  textureSource: t('textureSource'),
+  textureUnavailable: t('textureUnavailable'),
+  customTextureUnavailable: t('customTextureUnavailable'),
+  extrudedDefault: t('extrudedDefault'),
+  extrudedLines: (max) => t('extrudedLines', max),
+  extrudedLength: (max) => t('extrudedLength', max),
+  extrudedCharacters: t('extrudedCharacters'),
 });

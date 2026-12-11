@@ -33,7 +33,7 @@ export function AdminReviewsPage() {
           <li className="card" key={review.id}>
             <p><strong>{review.author}</strong> · {review.rating}/5 · {review.productId}</p>
             <p>{review.text}</p>
-            <p>{t('Status')}: {review.status === 'pending' ? t('Pending review') : review.status === 'approved' ? t('Approved') : t('Rejected')}</p>
+            <p>{t('Status')}: {review.status === 'pending' ? t('Pending review') : review.status === 'approved' ? t('Approved') : t('Rejected by the shop')}</p>
             <button type="button" className="btn btn--ghost" disabled={busy !== null || review.status === 'approved'}
               onClick={() => void moderate(review.id, 'approved')}>{t('Approve')}</button>
             <button type="button" className="btn btn--ghost" disabled={busy !== null || review.status === 'rejected'}

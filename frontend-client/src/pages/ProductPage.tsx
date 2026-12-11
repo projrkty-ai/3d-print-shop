@@ -10,11 +10,14 @@ import { useFavorites } from '../store/FavoritesContext';
 import { useProducts } from '../store/ProductsContext';
 import { useProductDraft } from '../store/useProductDraft';
 import type { CartItem, Customization, Product, SurfaceCustomization } from '../types';
-import { customizationSurfaces, normalizeCustomizationWithReport, normalizeCustomizationText, patchCustomizationSurface } from '../utils/customization';
+import {
+  customizationSurfaces, extrudedTextChoice, normalizeCustomizationWithReport, normalizeCustomizationText, patchCustomizationSurface,
+} from '../utils/customization';
 import { summarizeConfiguration } from '../utils/orderLines';
 import { calculatePrice, engravingColor, formatPrice, sizePrice } from '../utils/pricing';
-import { formatDimensions, nearestPrintable, previewScale, roundMm, validateDimensions } from '../utils/sizing';
-import { customizationEngravingErrors } from '../utils/validation';
+import { formatDimensions, previewScale, roundMm } from '../utils/sizing';
+import { nearestAllowed, printScale, productDimensionsError, scaleRange, scalingEnabled } from '../utils/scaling';
+import { customizationEngravingErrors, customizationExtrudedTextErrors } from '../utils/validation';
 import { LoadState } from '../components/LoadState';
 import { NotFoundPage } from './NotFoundPage';
 import { includedProductPlates } from '../utils/meshPlates';
@@ -29,6 +32,11 @@ import { BatchPersonalization } from '../components/BatchPersonalization';
 import { createId } from '../utils/ids';
 import { AdvancedProductOptions, physicalAssetUrl } from '../components/AdvancedProductOptions';
 import { configurationFeatureErrors } from '../../../shared/domain/utils/productFeatures';
+import { repairFieldLabel, repairValueLabel } from '../utils/repairLabels';
+import { appliedTextureUrl } from '../utils/texture';
+
+/** Choices that change with every key press or slider step: one undo step per edit. */
+const CONTINUOUS_CHOICES = ['engravingText', 'extrudedText', 'extrudedSizeMm'];
 
 export function ProductPage() {
   const { productId } = useParams();
@@ -77,32 +85,42 @@ function ProductConfigurator({ product, editing }: { product: Product; editing?:
     const filament = product.colors.find((c) => c.id === customization.partColors[part.key]);
     return { part, colorName: filament?.name ?? t("Original"), colorHex: filament?.hex ?? part.fileColor };
   });
-  const dimensionError = validateDimensions(customization.dimensions);
+  const dimensionError = productDimensionsError(product, customization.dimensions);
   const engravingErrors = customizationEngravingErrors(product, customization);
+  const extrudedErrors = customizationExtrudedTextErrors(product, customization);
   const advancedErrors = configurationFeatureErrors(product, customization, new Map(products.map((entry) => [entry.id, entry])), (message) => t(message));
+  const hasErrors = !!dimensionError || engravingErrors.length > 0 || extrudedErrors.length > 0 || advancedErrors.length > 0;
+  /** The lettering drawn on a surface, with the model size its placement refers to. */
+  const letteringFor = (choices: SurfaceCustomization, plate?: (typeof includedPlates)[number]) => {
+    const choice = extrudedTextChoice(decorationLayoutFor(product, plate), choices);
+    return choice && { layout: choice.lettering, text: choice.text, sizeMm: choice.sizeMm, modelMm: plate?.model ?? product.model };
+  };
   // No price while the size is invalid (e.g. a field is empty or over the build volume).
   const calculated = dimensionError ? null : calculatePrice(product, customization);
   // Unfinished fields, such as a cleared compartment count, have no price yet.
   const breakdown = calculated && Number.isFinite(calculated.unitPrice) ? calculated : null;
   // Keep the preview steady while the customer is mid-way through typing a size.
-  const shownDimensions = nearestPrintable(product.model, customization.dimensions);
+  const shownDimensions = nearestAllowed(product, customization.dimensions);
   const scale = previewScale(product.model, shownDimensions);
+  // Print variant prices follow the size the customer entered (none while it is invalid).
+  const printSize = dimensionError ? null : printScale(product, customization.dimensions);
 
   const update = (patch: Partial<Customization>) => {
     const keys = Object.keys(patch);
-    const group = keys.length === 1 && ['dimensions', 'engravingText'].includes(keys[0]) ? `root:${keys[0]}` : '';
+    const group = keys.length === 1 && ['dimensions', ...CONTINUOUS_CHOICES].includes(keys[0]) ? `root:${keys[0]}` : '';
     setDraft((prev) => ({ ...prev, ...patch }), group);
     setAdded(false);
   };
 
   function updatePlate(id: number, patch: Partial<SurfaceCustomization>) {
+    const keys = Object.keys(patch);
     setDraft((previous) => patchCustomizationSurface(product, previous, id, patch),
-      Object.keys(patch).length === 1 && Object.hasOwn(patch, 'engravingText') ? `plate:${id}:engravingText` : '');
+      keys.length === 1 && CONTINUOUS_CHOICES.includes(keys[0]) ? `plate:${id}:${keys[0]}` : '');
     setAdded(false);
   }
 
   function handleAddToCart() {
-    if (!breakdown || engravingErrors.length > 0 || advancedErrors.length > 0 || needsReview) return;
+    if (!breakdown || hasErrors || needsReview) return;
     const item = {
       productId: product.id,
       productName: product.name,
@@ -156,8 +174,8 @@ function ProductConfigurator({ product, editing }: { product: Product; editing?:
           <h2>{t("Review repaired configuration")}</h2>
           <ul>{repairs.map((repair, index) => <li key={index}>
             {repair.plateId === null ? product.name : includedPlates.find((plate) => String(plate.id) === repair.plateId)?.name ?? `${t("Plate")} ${repair.plateId}`}
-            {' · '}{repair.field}: {repair.field === 'textureDataUrl' ? (repair.before ? t("Image") : '—') : repair.before ?? '—'}
-            {' → '}{repair.field === 'textureDataUrl' ? (repair.after ? t("Image") : '—') : repair.after ?? '—'}
+            {' · '}{repairFieldLabel(repair)}: {repairValueLabel(product, repair, repair.before)}
+            {' → '}{repairValueLabel(product, repair, repair.after)}
           </li>)}</ul>
           <p>{t("Updated unit price")}: {breakdown ? formatPrice(breakdown.unitPrice) : '—'}
             {oldPrice !== null && breakdown ? ` (${t("Price difference")}: ${formatPrice(breakdown.unitPrice - oldPrice)})` : ` · ${t("Previous price unavailable; review the current price before accepting.")}`}</p>
@@ -169,13 +187,14 @@ function ProductConfigurator({ product, editing }: { product: Product; editing?:
         <SavedConfigurations productId={product.id} customization={draft} quantity={quantity}
           onRestore={restore} />
         <ShareConfiguration productId={product.id} customization={customization} quantity={quantity}
-          canShare={!dimensionError && engravingErrors.length === 0 && advancedErrors.length === 0}
+          canShare={!hasErrors}
           onRestore={restore} />
         </>}
         <PlateAppearanceCopy product={product} value={customization} onApply={(next) => { setDraft(next); setAdded(false); }} />
         <AdvancedProductOptions product={product} customization={customization} onChange={update} />
         {advancedErrors.length > 0 && <ul role="alert">{advancedErrors.map((error) => <li key={error}>{error}</li>)}</ul>}
         <p className="product__price">{breakdown ? formatPrice(breakdown.unitPrice) : '—'}</p>
+        {product.catalogPricing && <p className="muted">{t("Handling fee per order")}: {formatPrice(product.catalogPricing.handlingFee)}</p>}
         <div className="product__media product__media--plates">
         {includedPlates.length === 0 ? <ProductPreview
           shape={product.shape}
@@ -188,8 +207,9 @@ function ProductConfigurator({ product, editing }: { product: Product; editing?:
           caption={formatDimensions(shownDimensions)}
           engravingText={customization.engravingText}
           engravingFont={customization.engravingFont}
-          textureDataUrl={customization.textureDataUrl}
+          textureUrl={appliedTextureUrl(product, customization)}
           decorationLayout={decorationLayoutFor(product)}
+          extrudedText={letteringFor(customization)}
         /> : surfaces.map(({ plate, choices, parts: localParts }) => {
           if (!plate) return null;
           const plateColor = product.colors.find((option) => option.id === choices.colorId)!;
@@ -215,16 +235,21 @@ function ProductConfigurator({ product, editing }: { product: Product; editing?:
                 caption={caption}
                 engravingText={choices.engravingText}
                 engravingFont={choices.engravingFont}
-                textureDataUrl={choices.textureDataUrl}
+                textureUrl={appliedTextureUrl(product, choices)}
                 decorationLayout={decorationLayoutFor(product, plate)}
+                extrudedText={letteringFor(choices, plate)}
               />
               <SurfaceOptions
                 product={product}
                 parts={localParts}
                 value={choices}
                 error={engravingErrors.find((error) => error.plateId === plate.id)?.message ?? null}
+                decorationLayout={decorationLayoutFor(product, plate)}
+                extrudedError={extrudedErrors.find((error) => error.plateId === plate.id)?.message ?? null}
                 onChange={(patch) => updatePlate(plate.id, patch)}
                 perSet
+                plate={plate}
+                printScale={printSize}
               />
             </section>
           );
@@ -239,20 +264,30 @@ function ProductConfigurator({ product, editing }: { product: Product; editing?:
               {t("Size is the maximum extent on each axis across the set. Configure colors, text and texture in each plate's panel. Engraving, colored engraving and picture texture surcharges are each charged once per set, not per plate.")}
             </p>
           )}
-          <DimensionsInput
-            model={product.model}
-            value={customization.dimensions}
-            error={dimensionError}
-            onChange={(dimensions) => update({ dimensions })}
-            priceLabel={(dims) => formatPrice(sizePrice(product, dims).amount)}
-          />
+          {scalingEnabled(product) ? (
+            <DimensionsInput
+              model={product.model}
+              value={customization.dimensions}
+              error={dimensionError}
+              onChange={(dimensions) => update({ dimensions })}
+              priceLabel={(dims) => formatPrice(sizePrice(product, dims, customization).amount)}
+              range={scaleRange(product)}
+            />
+          ) : (
+            <p className="fixed-size">
+              <strong>{t("Size")}:</strong> {formatDimensions(product.model)} <span className="muted">{t("(printed at the original size)")}</span>
+            </p>
+          )}
           {includedPlates.length === 0 && (
             <SurfaceOptions
               product={product}
               parts={parts}
               value={customization}
               error={engravingErrors[0]?.message ?? null}
+              decorationLayout={decorationLayoutFor(product)}
+              extrudedError={extrudedErrors.find((error) => error.plateId === null)?.message ?? null}
               onChange={update}
+              printScale={printSize}
             />
           )}
         </section>
@@ -301,7 +336,7 @@ function ProductConfigurator({ product, editing }: { product: Product; editing?:
               type="button"
               className="btn btn--primary btn--large"
               onClick={handleAddToCart}
-              disabled={!breakdown || engravingErrors.length > 0 || advancedErrors.length > 0 || needsReview || (!editing && items.length >= 50)}
+              disabled={!breakdown || hasErrors || needsReview || (!editing && items.length >= 50)}
             >
               {editing ? t("Update cart item") : t("Add to cart")}
             </button>
@@ -313,7 +348,7 @@ function ProductConfigurator({ product, editing }: { product: Product; editing?:
           )}
         </section>
         {!editing && <BatchPersonalization product={product} value={customization} availableLines={50 - items.length}
-          blocked={needsReview || !!dimensionError || engravingErrors.length > 0 || advancedErrors.length > 0}
+          blocked={needsReview || hasErrors}
           onAdd={(values) => {
             const batchId = createId('batch');
             addItems(values.map((choices) => ({

@@ -1,4 +1,5 @@
 import { alignmentLabel, formatCount, formatNumber, t } from '../i18n';
+import type { PrintVariant } from '../types';
 
 export const dimensionRequired = (label: string) => t("Enter a {0} in millimeters.", label.toLowerCase());
 export const dimensionMinimum = (label: string, min: number) => t("{0} must be at least {1} mm.", label, min);
@@ -19,7 +20,7 @@ export const colorPartNameError = (index: number) => t("Color part #{0} needs a 
 export const engravingMaxLinesError = (max: number) => t("Engraving max lines must be a whole number from 1 to {0}.", max);
 export const engravingLinesError = (max: number) => t("Engraving can have at most {0} lines.", max);
 export const engravingLengthError = (max: number) => t("Engraving can be at most {0} characters.", max);
-export const proportionalSizeHelp = (min: number, max: number) => t("Proportions match the original model — change any side and the others follow. Each side {0}–{1} mm (printer build volume {2} × {3} × {4} mm).", min, max, max, max, max);
+export const proportionalSizeHelp = (minPercent: number, maxPercent: number) => t("Proportions match the original model — change any side and the others follow. Choose {0}–{1}% of the original size.", minPercent, maxPercent);
 export const engravingTextLabel = (multiline: boolean, max: number) => `${t("Text (optional")}${multiline ? t(", up to {0} lines", max) : ''})`;
 export const engravingLineCounter = (count: number, max: number) => t("{0}/{1} lines · ", count, max);
 export const printedExample = (name: string) => t("{0} printed example", name);
@@ -27,3 +28,26 @@ export const plateConfigurationLabel = (name: string) => t("Plate configuration:
 export const objectCountLabel = (count: number) => formatCount('object', count);
 export const layoutNumber = (value: number) => formatNumber(value);
 export const layoutAlignment = (value: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom') => alignmentLabel(value);
+export const variantPriceNote = (variants: string, scale: string) => t("{0} at {1} of the original size", variants, scale);
+export const printVariantFacts = (variant: Pick<PrintVariant, 'nozzleMm' | 'layerHeightMm' | 'material'>) => t("{0} mm nozzle · {1} mm layers · {2}", formatNumber(variant.nozzleMm, { maximumFractionDigits: 2 }), formatNumber(variant.layerHeightMm, { maximumFractionDigits: 2 }), variant.material);
+export const printVariantHeading = () => t("Print variant");
+export const configuredPrintLabel = () => t("Configured print");
+export const shopTextureLabel = (name: string) => t("Shop texture: {0}", name);
+export const scaleOutsideRange = (min: number, max: number) => t("Choose a size from {0}% to {1}% of the original.", min, max);
+export const scalingTooSmall = (minMm: number, minPercent: number) => t("At the smallest scale every side must be at least {0} mm: use at least {1}%.", minMm, minPercent);
+export const scalingTooLarge = (maxMm: number, maxPercent: number) => t("At the largest scale the model must fit {0} mm: use at most {1}%.", maxMm, maxPercent);
+export const slicingDuplicatePlate = (plate: string) => t("{0}: print variants are defined twice.", plate);
+export const slicingVariantCount = (plate: string, max: number) => t("{0}: at most {1} print variants.", plate, max);
+export const slicingVariantIds = (plate: string) => t("{0}: print variant ids must be unique.", plate);
+export const slicingDefault = (plate: string) => t("{0}: the default print variant must be one that is offered.", plate);
+export const slicingIncomplete = (plates: string) => t("Offer at least one print variant on every included plate, or none: missing on {0}.", plates);
+export const variantLabelError = (index: number) => t("print variant {0} needs a name.", index);
+export const variantScaleMissing = (scales: string) => t("not sliced at {0}: slice the variants again after changing the scaling.", scales);
+export const textureNameError = (index: number) => t("Shop texture #{0} needs a name.", index);
+export const textureImageError = (name: string) => t("Shop texture {0} needs an image.", name);
+export const extrudedLinesError = (max: number) => t("3D lettering can have at most {0} lines.", max);
+export const extrudedLengthError = (max: number) => t("3D lettering can be at most {0} characters.", max);
+export const extrudedPositionError = (axis: string, maxMm: number) => t("3D lettering: the {0} position must be between −{1} and {2} mm.", axis, maxMm, maxMm);
+export const extrudedSizeError = (min: number, max: number) => t("3D lettering: size must be between {0} and {1} mm.", min, max);
+export const extrudedDepthError = (min: number, max: number) => t("3D lettering: depth must be between {0} and {1} mm.", min, max);
+export const extrudedSpacingError = (min: number, max: number) => t("3D lettering: line spacing must be between {0} and {1}.", min, max);

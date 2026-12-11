@@ -1,19 +1,16 @@
 import { t } from '@app/i18n';
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { TEXTURE_ACCEPTED_TYPES, TEXTURE_MAX_DIMENSION } from '@app/config';
-import type { TextureConfig } from '@app/types';
 import { fileToResizedDataUrl, ImageUploadError } from '@app/utils/image';
-import { formatPrice } from '@app/utils/pricing';
 import { DEFAULT_TEXTURE_ADJUSTMENTS, prepareTexture, type TextureAdjustments } from '../../utils/texturePreparation';
 
 interface Props {
-  config: TextureConfig;
   value: string | null;
   onChange: (dataUrl: string | null) => void;
-  priceScope?: string;
 }
 
-export function TextureUpload({ config, value, onChange, priceScope }: Props) {
+/** Drop zone and preparation of the customer's own picture (crop, contrast, rotation), all in the browser. */
+export function TextureUpload({ value, onChange }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -87,13 +84,7 @@ export function TextureUpload({ config, value, onChange, priceScope }: Props) {
   }
 
   return (
-    <fieldset className="option-group">
-      <legend>
-        {t("Picture texture")} <span className="option-group__price">+{formatPrice(config.price)} {priceScope}</span>
-      </legend>
-      <p className="option-group__desc">
-        {t("Upload a photo or pattern — it is embossed into the surface as a relief in your chosen color.")}
-      </p>
+    <>
       {value ? (
         <div className="texture-current">
           <img src={value} alt={t("Your uploaded texture")} />
@@ -157,7 +148,7 @@ export function TextureUpload({ config, value, onChange, priceScope }: Props) {
         </>}
         <button type="button" className="btn btn--ghost" onClick={cancelPreparation}>{t("Cancel preparation")}</button>
       </section>}
-      {error && <p className="field__help is-error">{error}</p>}
-    </fieldset>
+      {error && <p className="field__help is-error" role="alert">{error}</p>}
+    </>
   );
 }

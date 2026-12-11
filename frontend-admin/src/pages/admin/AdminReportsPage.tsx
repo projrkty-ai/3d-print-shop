@@ -41,7 +41,8 @@ export function AdminReportsPage() {
           <button type="button" className="btn btn--ghost" onClick={exportReport}>{t('Export report CSV')}</button>
           <section className="card">
             <h2>{t('Order summary')}</h2>
-            <p>{t('Orders')}: {state.data.orderCount} · {t('Cancelled')}: {state.data.cancelledCount}</p>
+            <p>{t('Orders')}: {state.data.orderCount} · {t('Cancelled or rejected')}: {state.data.cancelledCount} · {t('Waiting for a price')}: {state.data.unpricedCount}</p>
+            {state.data.unpricedCount > 0 && <p className="muted">{t('Orders without a price are counted, but add nothing to the order value.')}</p>}
             <h3>{t('Order value excluding cancellations')}</h3>
             {state.data.totals.length === 0 ? <p>{t('No orders yet.')}</p> : (
               <ul>{state.data.totals.map(({ currency, amount }) => (

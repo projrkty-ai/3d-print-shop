@@ -5,7 +5,8 @@ import { useProducts } from '../store/ProductsContext';
 import { LoadState } from '../components/LoadState';
 import { defaultCustomization } from '../utils/customization';
 import { calculatePrice, formatPrice } from '../utils/pricing';
-import { formatDimensions, minUniformScale, maxUniformScale, scaleDimensions, validateDimensions } from '../utils/sizing';
+import { productDimensionsError, scaleRange } from '../utils/scaling';
+import { formatDimensions, scaleDimensions } from '../utils/sizing';
 import { configurationFeatureErrors, uniformDimensions } from '../../../shared/domain/utils/productFeatures';
 import { includedProductPlates } from '../utils/meshPlates';
 
@@ -39,14 +40,15 @@ export function ComparePage() {
       {selected.map((product) => {
         const desired = matchBox ? dimensions : scaleDimensions(product.model, dimensions.widthMm / product.model.widthMm);
         const configuration = { ...defaultCustomization(product), dimensions: desired };
-        const error = validateDimensions(desired) || (!uniformDimensions(product.model, desired) ? t('Requested dimensions do not preserve this model’s proportions.') : null)
+        const scales = scaleRange(product);
+        const error = productDimensionsError(product, desired) || (!uniformDimensions(product.model, desired) ? t('Requested dimensions do not preserve this model’s proportions.') : null)
           || configurationFeatureErrors(product, configuration, undefined, (message) => t(message))[0];
         const price = error ? null : calculatePrice(product, configuration);
         return <section className="card" key={product.id}>
           <h2><Link to={`/product/${product.id}`}>{product.name}</Link></h2>
           <dl>
             <dt>{t('Original dimensions')}</dt><dd>{formatDimensions(product.model)}</dd>
-            <dt>{t('Supported size range')}</dt><dd>{formatDimensions(scaleDimensions(product.model, minUniformScale(product.model)))} - {formatDimensions(scaleDimensions(product.model, maxUniformScale(product.model)))}</dd>
+            <dt>{t('Supported size range')}</dt><dd>{formatDimensions(scaleDimensions(product.model, scales.min))} - {formatDimensions(scaleDimensions(product.model, scales.max))}</dd>
             <dt>{t('Material:')}</dt><dd>{product.material}</dd>
             <dt>{t('Included plates')}</dt><dd>{includedProductPlates(product).map((plate) => plate.name).join(', ') || t('Single model')}</dd>
             <dt>{t('Personalization')}</dt><dd>{[product.engraving.enabled && t('Engravable'), product.texture.enabled && t('Texture')].filter(Boolean).join(', ') || t('None')}</dd>

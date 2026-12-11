@@ -1,33 +1,29 @@
-import { t } from '../../i18n';
-import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
+import { formatNumber, t } from '../../i18n';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { LazyProductPreview as ProductPreview } from '../../components/LazyProductPreview';
-import { ENGRAVING_FONTS, fontStack, MAX_ENGRAVING_LINES, PRINT_MAX_MM, PRINT_MIN_MM } from '../../config';
+import { ENGRAVING_FONTS, EXTRUDED_DEPTH_MM, EXTRUDED_LINE_SPACING, EXTRUDED_SIZE_MM, fontStack, MAX_ENGRAVING_LINES } from '../../config';
 import { api, ApiError, toProductBody } from '../../api/client';
 import { resolveAssetUrl } from '../../api/urls';
 import { useProducts } from '../../store/ProductsContext';
-import type { ColorOption, DecorationLayout, MeshFormat, ModelSpec, PreviewShape, Product } from '../../types';
+import type { ColorOption, DecorationLayout, ExtrudedTextLayout, MeshFormat, ModelSpec, PlateSlicing, PreviewShape, Product, TextureConfig } from '../../types';
 import { engravingLines } from '../../utils/engraving';
 import { createId } from '../../utils/ids';
 import { fileToResizedDataUrl, ImageUploadError } from '../../utils/image';
-import { formatPrice, formatRate, pricePerCm3, sizePrice } from '../../utils/pricing';
-import {
-  AXES,
-  AXIS_LABELS,
-  formatDimensions,
-  formatVolume,
-  maxUniformScale,
-  minUniformScale,
-  scaleDimensions,
-} from '../../utils/sizing';
+import { formatDimensions, maxUniformScale, minUniformScale } from '../../utils/sizing';
 import type { MeshAnalysis } from '../../utils/mesh';
 import { validateProduct } from '../../utils/validation';
 import { LoadState } from '../../components/LoadState';
 import { NotFoundPage } from '../NotFoundPage';
 import { ModelFileCard } from './ModelFileCard';
 import { includedProductPlates, plateParts } from '../../utils/meshPlates';
-import { decorationLayoutFor } from '../../utils/decorationLayout';
+import { decorationLayoutFor, defaultExtrudedTextLayout } from '../../utils/decorationLayout';
 import { DecorationLayoutEditor } from './DecorationLayoutEditor';
+import { TextureLibraryEditor } from './TextureLibraryEditor';
+import { useAdminData } from './useAdminData';
+import { PrintVariantsEditor } from './PrintVariantsEditor';
+import { defaultScaling, fitScaling, modelSizeValid, ScalingEditor } from './ScalingEditor';
+import { Field, NumberInput } from './formFields';
 import { LazyDescriptionEditor as DescriptionEditor } from '../../components/LazyDescriptionEditor';
 import { ProductMetadataEditor } from './ProductMetadataEditor';
 import { clearRecovery, makeRecovery, productDifferences, productRevision, readRecovery, writeRecovery, type ProductRecovery } from '../../utils/productRecovery';
@@ -62,6 +58,7 @@ function createEmptyProduct(): Product {
     colors: [{ id: createId('color'), name: 'White', hex: '#f4f4f2', priceDelta: 0 }],
     engraving: { enabled: false, maxLength: 20, maxLines: 1, price: 5, fonts: ['Arial'], colorChoice: false, colorPrice: 3 },
     texture: { enabled: false, price: 5 },
+    scaling: defaultScaling({ widthMm: 100, depthMm: 100, heightMm: 100, volumeCm3: 50 }, false),
     createdAt: now,
     updatedAt: now,
   };
@@ -75,80 +72,44 @@ export function ProductEditorPage() {
   if (currentProduct) cachedProduct.current = currentProduct;
   const product = currentProduct ?? (load.status !== 'ready' && cachedProduct.current?.id === productId ? cachedProduct.current : null);
 
-  if (!productId) return <ProductEditor key="new" initial={createEmptyProduct()} isNew />;
+  if (!productId) return <NewProductEditor />;
   if (!product && load.status !== 'ready') return <LoadState load={load} onRetry={() => void reload()} loadingText={t("Loading product…")} />;
   if (!product) return <NotFoundPage message={t("That product doesn't exist.")} />;
   return <ProductEditor key={product.id} initial={product} isNew={false} />;
 }
 
-/** Number input that keeps NaN while the field is empty so validation can flag it. */
-function NumberInput({
-  value,
-  onChange,
-  ...rest
-}: { value: number; onChange: (value: number) => void } & Omit<
-  InputHTMLAttributes<HTMLInputElement>,
-  'value' | 'onChange' | 'type'
->) {
-  return (
-    <input
-      type="number"
-      value={Number.isNaN(value) ? '' : value}
-      onChange={(e) => onChange(e.target.valueAsNumber)}
-      {...rest}
-    />
-  );
+/** A new product is priced with the shop's current rates, which saved products carry themselves. */
+function NewProductEditor() {
+  const { state, reload } = useAdminData(() => api.getCatalogPricing(), []);
+  if (state.status !== 'ready') return <LoadState load={state} onRetry={reload} loadingText={t("Loading pricing…")} />;
+  return <ProductEditor initial={{ ...createEmptyProduct(), catalogPricing: state.data }} isNew />;
 }
 
-function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
-  return (
-    <label className="field">
-      <span>{label}</span>
-      {children}
-      {hint && <small className="field__help">{hint}</small>}
-    </label>
-  );
+/** The range older products (saved before the scaling setting) offered: everything the printer can print. */
+function legacyScaling(model: ModelSpec) {
+  if (!modelSizeValid(model)) return defaultScaling(model, true);
+  return {
+    enabled: true,
+    minScale: Math.ceil(minUniformScale(model) * 100 - 1e-9) / 100,
+    maxScale: Math.floor(maxUniformScale(model) * 100 + 1e-9) / 100,
+  };
 }
 
-/** True when the base model and prices are complete enough to price example sizes. */
-function canPriceExamples(product: Product): boolean {
-  const { model } = product;
-  return (
-    AXES.every((axis) => Number.isFinite(model[axis]) && model[axis] >= PRINT_MIN_MM && model[axis] <= PRINT_MAX_MM) &&
-    Number.isFinite(model.volumeCm3) &&
-    model.volumeCm3 > 0 &&
-    Number.isFinite(product.basePrice) &&
-    product.basePrice >= 0 &&
-    Number.isFinite(product.fixedFee) &&
-    product.fixedFee >= 0 &&
-    product.fixedFee <= product.basePrice
-  );
-}
-
-/** Example sizes for the pricing table: smallest, half, original and largest printable. */
-function exampleScales(model: ModelSpec): { label: string; factor: number }[] {
-  const min = minUniformScale(model);
-  const max = maxUniformScale(model);
-  const candidates = [
-    { label: t("Smallest"), factor: min },
-    { label: '50%', factor: 0.5 },
-    { label: t("Original"), factor: 1 },
-    { label: t("Largest"), factor: max },
-  ];
-  return candidates.filter(
-    (c, i) =>
-      c.factor >= min - 1e-9 &&
-      c.factor <= max + 1e-9 &&
-      !candidates.slice(0, i).some((prev) => Math.abs(prev.factor - c.factor) < 0.01),
-  );
+/**
+ * An editable copy. Drafts and the versions they are compared with all pass through here, so the
+ * scale range shown for an older product is not an unsaved change.
+ */
+function editableProduct(product: Product): Product {
+  const copy = structuredClone(product);
+  return { ...copy, scaling: copy.scaling ?? legacyScaling(copy.model) };
 }
 
 function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean }) {
   const { createProduct, updateProduct, deleteProduct } = useProducts();
   const navigate = useNavigate();
   const location = useLocation();
-  const [draft, setDraft] = useState<Product>(() => structuredClone(initial));
-  const [base, setBase] = useState<Product>(() => structuredClone(initial));
+  const [draft, setDraft] = useState<Product>(() => editableProduct(initial));
+  const [base, setBase] = useState<Product>(() => editableProduct(initial));
   const [recovery, setRecovery] = useState<ProductRecovery | null>(null);
   const [recoveryEnabled, setRecoveryEnabled] = useState(false);
   const [storageError, setStorageError] = useState(false);
@@ -158,14 +119,19 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
   const [descriptionBusy, setDescriptionBusy] = useState(false);
   const [imageBusy, setImageBusy] = useState(false);
   const [modelBusy, setModelBusy] = useState(false);
-  const editingBusy = saving || descriptionBusy || imageBusy || modelBusy;
+  // Texture images upload immediately; saving waits so the product never misses a finished upload.
+  const [textureBusy, setTextureBusy] = useState(false);
+  // Slicing results arrive one by one for the model file they were started with.
+  const [slicingBusy, setSlicingBusy] = useState(false);
+  const pendingEdits = descriptionBusy || imageBusy || modelBusy || textureBusy || slicingBusy;
+  const editingBusy = saving || pendingEdits;
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
   const bypassNavigation = useRef(false);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(base) || reselectModel !== null || descriptionBusy || imageBusy || modelBusy;
+  const dirty = JSON.stringify(draft) !== JSON.stringify(base) || reselectModel !== null || pendingEdits;
   const pricingDraft = draft.template ? {
     ...draft, model: { ...draft.model, volumeCm3: templateVolumeCm3(draft, draft.template.minCompartments) },
   } : draft;
@@ -190,7 +156,8 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
   const [previewColorId, setPreviewColorId] = useState(initial.colors[0]?.id ?? '');
   const [previewText, setPreviewText] = useState(t("Sample"));
   const [layoutPlateId, setLayoutPlateId] = useState<number | null>(() => includedProductPlates(initial)[0]?.id ?? null);
-  const [showSampleTexture, setShowSampleTexture] = useState(true);
+  /** Texture shown in the live preview: the checker sample, none, or a shop texture id. */
+  const [previewTexture, setPreviewTexture] = useState('sample');
   // A newly picked model file is only written to storage on save, so cancelling leaves nothing behind.
   const [pendingModelFile, setPendingModelFile] = useState<File | null>(null);
   // The model card caches the bytes and analysis of the file it last read. Replacing the whole draft
@@ -208,7 +175,13 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
 
   const set = <K extends keyof Product>(key: K, value: Product[K]) => setDraft((d) => ({ ...d, [key]: value }));
 
+  /** Functional, because texture uploads finish asynchronously while the admin keeps editing. */
+  const updateTexture = (update: (texture: TextureConfig) => TextureConfig) =>
+    setDraft((d) => ({ ...d, texture: update(d.texture) }));
+
   const updateModel = (patch: Partial<ModelSpec>) => setDraft((d) => ({ ...d, model: { ...d.model, ...patch } }));
+  /** A new original size (from a model file), with the scale range kept printable for it. */
+  const withModel = (d: Product, model: ModelSpec) => ({ model, scaling: fitScaling(d.scaling, model) });
   const updateColor = (id: string, patch: Partial<ColorOption>) =>
     setDraft((d) => ({ ...d, colors: d.colors.map((c) => (c.id === id ? { ...c, ...patch } : c)) }));
 
@@ -243,6 +216,8 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
     setPendingModelFile(file);
     setDraft((d) => ({
       ...d,
+      // Print variants were sliced from the previous file.
+      slicing: undefined,
       rights: d.rights ? { ...d.rights, reviewed: false } : undefined,
       mesh: {
         url,
@@ -254,10 +229,10 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
         plates: analysis.plates.map(({ thumbnail: _thumbnail, ...plate }) => ({ ...plate, parts: plate.parts ?? [] })),
         selectedPlates: analysis.plate === null ? [] : [analysis.plate],
       },
-      model: {
+      ...withModel(d, {
         widthMm: analysis.widthMm, depthMm: analysis.depthMm, heightMm: analysis.heightMm,
         volumeCm3: analysis.volumeCm3 > 0 ? analysis.volumeCm3 : d.model.volumeCm3,
-      },
+      }),
     }));
   }
 
@@ -279,10 +254,10 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
                 key, name: d.mesh?.parts.find((part) => part.key === key)?.name ?? name, fileColor: color,
               })),
             },
-            model: {
+            ...withModel(d, {
               widthMm: analysis.widthMm, depthMm: analysis.depthMm, heightMm: analysis.heightMm,
               volumeCm3: analysis.volumeCm3 > 0 ? analysis.volumeCm3 : d.model.volumeCm3,
-            },
+            }),
           }
         : d,
     );
@@ -297,11 +272,20 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
   function handleModelRemoved() {
     setPendingModelFile(null);
     setReselectModel(null);
-    set('mesh', null);
+    setDraft((d) => ({ ...d, mesh: null, slicing: undefined }));
+  }
+
+  /** Keeps plate setups that hold anything; an untouched plate is not stored. */
+  function updateSlicing(update: (slicing: PlateSlicing[]) => PlateSlicing[]) {
+    setDraft((d) => {
+      const next = update(d.slicing ?? []).filter((entry) => entry.variants.length > 0 || entry.support
+        || Object.keys(entry.overrides).length > 0 || Object.values(entry.matrix).some((list) => list.length > 0));
+      return { ...d, slicing: next.length > 0 ? next : undefined };
+    });
   }
 
   async function handleSave(exitAfterSave = false) {
-    if (saving || descriptionBusy || imageBusy || modelBusy || conflict) return;
+    if (editingBusy || conflict) return;
     if (reselectModel) {
       setErrors([t('Select the pending model file again, or remove it before saving.')]);
       return;
@@ -330,7 +314,7 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
       if (!mounted.current) return;
       removeRecovery();
       setRecovery(null);
-      const next = structuredClone(saved);
+      const next = editableProduct(saved);
       setBase(next);
       setDraft(next);
       setSavedSnapshot(next);
@@ -344,7 +328,7 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
       if (err instanceof ApiError && err.status === 409 && !isNew) {
         try {
           const server = await api.getProduct(draft.id);
-          if (mounted.current) setConflict(server);
+          if (mounted.current) setConflict(editableProduct(server));
         }
         catch { if (mounted.current) setErrors([err.message, t('Could not load the server version. Retry saving to check the conflict again.')]); }
       }
@@ -372,7 +356,7 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
     }
   }
 
-  const pricingReady = canPriceExamples(pricingDraft);
+  const pricingReady = modelSizeValid(pricingDraft.model);
   const previewColor = draft.colors.find((c) => c.id === previewColorId) ?? draft.colors[0];
   const includedPlates = includedProductPlates(draft);
   const layoutPlate = includedPlates.find((plate) => plate.id === layoutPlateId) ?? includedPlates[0] ?? null;
@@ -387,6 +371,16 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
       },
     } : { ...current, decorationLayout });
   }
+  const lettering = layout?.extrudedText;
+  const letteringModel = layoutPlate?.model ?? draft.model;
+  function updateLettering(patch: Partial<ExtrudedTextLayout> | null) {
+    if (patch === null) {
+      const { extrudedText: _removed, ...rest } = layout ?? {};
+      updateLayout(Object.keys(rest).length ? rest : undefined);
+    } else {
+      updateLayout({ ...layout, extrudedText: { ...(lettering ?? defaultExtrudedTextLayout(letteringModel)), ...patch } });
+    }
+  }
   function renderPlateSelector(label: string) {
     return includedPlates.length > 0 && (
       <Field label={label}>
@@ -396,6 +390,9 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
       </Field>
     );
   }
+  const previewTextureOption = draft.texture.options?.find((option) => option.id === previewTexture);
+  const previewTextureUrl = !draft.texture.enabled || previewTexture === 'none' ? null
+    : previewTextureOption ? resolveAssetUrl(previewTextureOption.url) : SAMPLE_TEXTURE;
   // Show only as many lines as customers will be allowed to enter.
   const previewEngraving = engravingLines(previewText)
     .slice(0, Math.max(1, draft.engraving.maxLines || 1))
@@ -413,10 +410,10 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
             <button type="button" className="btn btn--ghost btn--danger" disabled={saving} onClick={() => void handleDelete()}>{t("Delete")}</button>
           )}
           <Link to="/admin" className="btn btn--ghost">{t("Cancel")}</Link>
-          <button type="button" className="btn btn--primary" onClick={() => void handleSave()} disabled={saving || descriptionBusy || imageBusy || modelBusy}>
+          <button type="button" className="btn btn--primary" onClick={() => void handleSave()} disabled={editingBusy}>
             {saving ? t("Saving…") : t("Save product")}
           </button>
-          <button type="button" className="btn btn--ghost" onClick={() => void handleSave(true)} disabled={saving || descriptionBusy || imageBusy || modelBusy}>{t("Save and exit")}</button>
+          <button type="button" className="btn btn--ghost" onClick={() => void handleSave(true)} disabled={editingBusy}>{t("Save and exit")}</button>
         </div>
       </div>
 
@@ -434,13 +431,15 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
           <p>{t('A recovery draft is available from revision {0}. Restoring does not publish it.', recovery.baseRevision)}</p>
           <button type="button" className="btn btn--ghost" disabled={editingBusy} onClick={() => {
             if (dirty && !window.confirm(t('Replace current unsaved edits with the recovery draft?'))) return;
-            setDraft(structuredClone(recovery.draft));
-            setBase(structuredClone(recovery.base));
+            // Prices follow the shop's current rates, not those stored with the draft.
+            const { catalogPricing } = initial;
+            setDraft(editableProduct({ ...recovery.draft, catalogPricing }));
+            setBase(editableProduct({ ...recovery.base, catalogPricing }));
             setReselectModel(recovery.reselectModel);
             setPendingModelFile(null);
             resetModelSession();
             setRecoveryEnabled(true);
-            setConflict(productRevision(initial) !== recovery.baseRevision ? initial : null);
+            setConflict(productRevision(initial) !== recovery.baseRevision ? editableProduct(initial) : null);
             setRecovery(null);
             setErrors([]);
           }}>{t('Restore recovery draft')}</button>
@@ -456,7 +455,7 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
           if (!window.confirm(t('Discard all unsaved product changes?'))) return;
           // A reloaded server version is newer than the product this page opened with.
           const latest = productRevision(base) > productRevision(initial) ? base : initial;
-          setDraft(structuredClone(latest)); setBase(structuredClone(latest));
+          setDraft(editableProduct(latest)); setBase(editableProduct(latest));
           setPendingModelFile(null); setReselectModel(null); setConflict(null); setErrors([]);
           resetModelSession();
           removeRecovery(); setRecovery(null);
@@ -577,7 +576,7 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
 
           <ModelFileCard
             key={modelSession}
-            disabled={saving}
+            disabled={saving || slicingBusy}
             onBusyChange={setModelBusy}
             mesh={draft.mesh}
             currentVolumeCm3={draft.model.volumeCm3}
@@ -588,76 +587,9 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
             onUseVolume={(volumeCm3) => updateModel({ volumeCm3 })}
           />
 
-          <section className="card">
-            <h2>{t("Base model & pricing")}</h2>
-            <p className="muted card__intro">{t("Customers choose any print size in millimeters (")}{PRINT_MIN_MM}–{PRINT_MAX_MM} {t("mm per side). Every print costs the fixed fee plus a price per cm³ of material; the rate is set so the original size costs exactly the price you enter: (price at original size − fixed fee) ÷ model volume.")}</p>
-            <div className="form-grid form-grid--4">
-              {AXES.map((axis) => (
-                <Field key={axis} label={`${AXIS_LABELS[axis]} (mm)`}>
-                  <NumberInput
-                    min={PRINT_MIN_MM}
-                    max={PRINT_MAX_MM}
-                    step={0.1}
-                    value={draft.model[axis]}
-                    onChange={(value) => updateModel({ [axis]: value })}
-                  />
-                </Field>
-              ))}
-              <Field label={t("Volume (cm³)")} hint={draft.template
-                ? t('Derived from the organizer template at its minimum compartment count. The server recalculates this volume.')
-                : t("Material volume from your slicer.")}>
-                <NumberInput
-                  min={0.1}
-                  step={0.1}
-                  value={pricingDraft.model.volumeCm3}
-                  readOnly={!!draft.template}
-                  onChange={(volumeCm3) => updateModel({ volumeCm3 })}
-                />
-              </Field>
-            </div>
-            <div className="form-grid">
-              <Field label={t("Price at original size")}>
-                <NumberInput min={0} step={0.5} value={draft.basePrice} onChange={(v) => set('basePrice', v)} />
-              </Field>
-              <Field label={t("Fixed fee per print")} hint={t("Setup, machine time and handling — charged at every size.")}>
-                <NumberInput min={0} step={0.5} value={draft.fixedFee} onChange={(v) => set('fixedFee', v)} />
-              </Field>
-            </div>
-            {pricingReady ? (
-              <div className="table-wrap">
-                <table className="option-table price-examples">
-                  <caption>{t("Example prices:")} {formatPrice(draft.fixedFee)} {t("fee +")} {formatRate(pricePerCm3(pricingDraft))} {t("(before color, engraving and texture)")}</caption>
-                  <thead>
-                    <tr>
-                      <th>{t("Scale")}</th>
-                      <th>{t("Size")}</th>
-                      <th>{t("Volume")}</th>
-                      <th>{t("Print price")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {exampleScales(draft.model).map(({ label, factor }) => {
-                      const dims = scaleDimensions(draft.model, factor);
-                      const price = sizePrice(pricingDraft, dims);
-                      return (
-                        <tr key={label}>
-                          <td>
-                            {label}
-                            {!label.endsWith('%') && <span className="muted"> ({Math.round(factor * 100)}%)</span>}
-                          </td>
-                          <td>{formatDimensions(dims)}</td>
-                          <td>{formatVolume(price.volumeCm3)}</td>
-                          <td>{formatPrice(price.amount)}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <p className="muted">{t("Fill in valid model dimensions, volume and prices to see example prices.")}</p>
-            )}
-          </section>
+          <ScalingEditor product={pricingDraft} onScalingChange={(scaling) => set('scaling', scaling)} onModelChange={updateModel} />
+
+          <PrintVariantsEditor key={`variants-${modelSession}`} product={draft} onChange={updateSlicing} onBusyChange={setSlicingBusy} disabled={saving || modelBusy} />
 
           <section className="card">
             <div className="card__header">
@@ -823,14 +755,42 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
             </div>
             {draft.texture.enabled ? (
               <>
-                <Field label={t("Price")} hint={t("Customers upload an image that is embossed into the surface.")}>
+                <Field label={t("Price")} hint={t("Charged once per set for a shop texture or the customer's own picture, embossed into the surface.")}>
                   <NumberInput
                     min={0}
                     step={0.5}
                     value={draft.texture.price}
-                    onChange={(price) => set('texture', { ...draft.texture, price })}
+                    onChange={(price) => updateTexture((texture) => ({ ...texture, price }))}
                   />
                 </Field>
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={draft.texture.allowCustom !== false}
+                    onChange={(e) => updateTexture((texture) => ({ ...texture, allowCustom: e.target.checked }))}
+                  />{t("Let customers upload their own picture")}</label>
+                <TextureLibraryEditor
+                  options={draft.texture.options ?? []}
+                  onAdd={(option) => {
+                    updateTexture((texture) => ({ ...texture, options: [...(texture.options ?? []), option] }));
+                    setPreviewTexture(option.id);
+                  }}
+                  onChange={(id, patch) => updateTexture((texture) => ({
+                    ...texture, options: texture.options?.map((option) => option.id === id ? { ...option, ...patch } : option),
+                  }))}
+                  onRemove={(id) => updateTexture((texture) => ({
+                    ...texture, options: texture.options?.filter((option) => option.id !== id),
+                  }))}
+                  onMove={(id, direction) => updateTexture((texture) => {
+                    const options = [...(texture.options ?? [])];
+                    const from = options.findIndex((option) => option.id === id);
+                    const to = from + direction;
+                    if (from < 0 || to < 0 || to >= options.length) return texture;
+                    [options[from], options[to]] = [options[to], options[from]];
+                    return { ...texture, options };
+                  })}
+                  onBusyChange={setTextureBusy}
+                />
                 {renderPlateSelector(t("Texture plate"))}
                 <DecorationLayoutEditor
                   value={layout}
@@ -840,7 +800,79 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
                 />
               </>
             ) : (
-              <p className="muted">{t("Customers can't upload a picture texture for this product.")}</p>
+              <p className="muted">{t("Customers can't add a picture texture to this product.")}</p>
+            )}
+          </section>
+
+          <section className="card" aria-label={t("3D lettering settings")}>
+            <div className="card__header">
+              <h2>{t("3D lettering")}</h2>
+            </div>
+            <p className="muted card__intro">{t("Raised 3D text printed at a fixed point on the model, in the model's color. Customers can change the suggested text and scale its size between 50% and 200%. No extra charge.")}</p>
+            {renderPlateSelector(t("Lettering plate"))}
+            {lettering ? (
+              <>
+                <Field label={t("Suggested text")} hint={t("Shown and printed unless the customer changes it. Latin letters, digits and basic punctuation; up to 3 lines.")}>
+                  <textarea
+                    rows={2}
+                    value={lettering.defaultText}
+                    maxLength={200}
+                    onChange={(e) => updateLettering({ defaultText: e.target.value })}
+                  />
+                </Field>
+                <p className="muted">{t("Position in millimeters at the model's original size, from the center of its footprint: X + is right, Y + is toward the back (the front face is at −depth/2), Z + is up.")}</p>
+                <div className="form-grid form-grid--4">
+                  <Field label={t("X (mm)")}>
+                    <NumberInput step={0.5} value={lettering.x} onChange={(x) => updateLettering({ x })} />
+                  </Field>
+                  <Field label={t("Y (mm)")}>
+                    <NumberInput step={0.5} value={lettering.y} onChange={(y) => updateLettering({ y })} />
+                  </Field>
+                  <Field label={t("Z (mm)")}>
+                    <NumberInput step={0.5} value={lettering.z} onChange={(z) => updateLettering({ z })} />
+                  </Field>
+                  <Field label={t("Raise depth (mm)")} hint={t("How far the letters stand out.")}>
+                    <NumberInput min={EXTRUDED_DEPTH_MM.min} max={EXTRUDED_DEPTH_MM.max} step={0.1} value={lettering.depthMm} onChange={(depthMm) => updateLettering({ depthMm })} />
+                  </Field>
+                </div>
+                <div className="form-grid">
+                  <Field label={`${t("Facing rotation")}: ${formatNumber(lettering.rotationDeg)}°`} hint={t("Direction the text faces and is raised toward: 0° the front, 90° the right, ±180° the back.")}>
+                    <input type="range" min={-180} max={180} step={5} value={lettering.rotationDeg} aria-label={t("Facing rotation in degrees")}
+                      onChange={(e) => updateLettering({ rotationDeg: e.target.valueAsNumber })} />
+                  </Field>
+                  <Field label={`${t("Tilt")}: ${formatNumber(lettering.tiltDeg)}°`} hint={t("0° stands upright on a side; 90° lies flat, raised upward (e.g. on a lid).")}>
+                    <input type="range" min={0} max={90} step={5} value={lettering.tiltDeg} aria-label={t("Tilt in degrees")}
+                      onChange={(e) => updateLettering({ tiltDeg: e.target.valueAsNumber })} />
+                  </Field>
+                </div>
+                <div className="form-grid form-grid--4">
+                  <Field label={t("Size (mm)")}>
+                    <NumberInput min={EXTRUDED_SIZE_MM.min} max={EXTRUDED_SIZE_MM.max} step={0.5} value={lettering.sizeMm} onChange={(sizeMm) => updateLettering({ sizeMm })} />
+                  </Field>
+                  <Field label={t("Line spacing")} hint={t("As a multiple of the size.")}>
+                    <NumberInput min={EXTRUDED_LINE_SPACING.min} max={EXTRUDED_LINE_SPACING.max} step={0.1} value={lettering.lineSpacing} onChange={(lineSpacing) => updateLettering({ lineSpacing })} />
+                  </Field>
+                  <Field label={t("Horizontal alignment")}>
+                    <select value={lettering.horizontalAlign} onChange={(e) => {
+                      const horizontalAlign = e.target.value;
+                      if (horizontalAlign === 'left' || horizontalAlign === 'center' || horizontalAlign === 'right') updateLettering({ horizontalAlign });
+                    }}>
+                      <option value="left">{t("Left")}</option><option value="center">{t("Center")}</option><option value="right">{t("Right")}</option>
+                    </select>
+                  </Field>
+                  <Field label={t("Vertical alignment")}>
+                    <select value={lettering.verticalAlign} onChange={(e) => {
+                      const verticalAlign = e.target.value;
+                      if (verticalAlign === 'top' || verticalAlign === 'middle' || verticalAlign === 'bottom') updateLettering({ verticalAlign });
+                    }}>
+                      <option value="top">{t("Top")}</option><option value="middle">{t("Middle")}</option><option value="bottom">{t("Bottom")}</option>
+                    </select>
+                  </Field>
+                </div>
+                <button type="button" className="btn btn--small btn--ghost btn--danger" onClick={() => updateLettering(null)}>{t("Remove 3D lettering")}</button>
+              </>
+            ) : (
+              <button type="button" className="btn btn--small" onClick={() => updateLettering({ defaultText: t("Hello") })}>{t("+ Add 3D lettering")}</button>
             )}
           </section>
         </div>
@@ -861,8 +893,11 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
                   caption={pricingReady ? t("Original size: {0}", formatDimensions(layoutPlate?.model ?? draft.model)) : undefined}
                   engravingText={draft.engraving.enabled ? previewEngraving : ''}
                   engravingFont={draft.engraving.fonts[0] ?? 'Arial'}
-                  textureDataUrl={draft.texture.enabled && showSampleTexture ? SAMPLE_TEXTURE : null}
+                  textureUrl={previewTextureUrl}
                   decorationLayout={layout}
+                  extrudedText={lettering?.defaultText.trim()
+                    ? { layout: lettering, text: lettering.defaultText, sizeMm: lettering.sizeMm, modelMm: letteringModel }
+                    : null}
                   meshUrl={draft.mesh?.url}
                   meshPlate={layoutPlate?.id ?? draft.mesh?.selectedPlates[0]}
                   className="preview--compact"
@@ -896,10 +931,18 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
                     ) : (
                       <input value={previewText} onChange={(e) => setPreviewText(e.target.value)} />
                     )}
-                    {draft.texture.enabled && (
-                      <label className="checkbox">
-                        <input type="checkbox" checked={showSampleTexture} onChange={(event) => setShowSampleTexture(event.target.checked)} />{t("Show sample texture")}</label>
-                    )}
+                  </Field>
+                )}
+                {draft.texture.enabled && (
+                  <Field label={t("Preview texture")}>
+                    <select value={previewTextureOption?.id ?? (previewTexture === 'none' ? 'none' : 'sample')}
+                      onChange={(event) => setPreviewTexture(event.target.value)}>
+                      <option value="sample">{t("Checker sample")}</option>
+                      {(draft.texture.options ?? []).map((option, index) => (
+                        <option key={option.id} value={option.id}>{option.name.trim() || t("Texture {0}", index + 1)}</option>
+                      ))}
+                      <option value="none">{t("No texture")}</option>
+                    </select>
                   </Field>
                 )}
               </>

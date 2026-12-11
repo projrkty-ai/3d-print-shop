@@ -24,7 +24,7 @@ function preview() {
       scale={[1, 1, 1]}
       engravingText=""
       engravingFont="Arial"
-      textureDataUrl={null}
+      textureUrl={null}
     />
   );
 }

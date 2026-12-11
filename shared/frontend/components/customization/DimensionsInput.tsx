@@ -3,14 +3,12 @@ import { t } from '@app/i18n';
 import { useId } from 'react';
 import { PRINT_MAX_MM, PRINT_MIN_MM } from '@app/config';
 import type { Dimensions, ModelSpec } from '@app/types';
+import type { ScaleRange } from '@app/utils/scaling';
 import {
   AXES,
   AXIS_LABELS,
   currentScale,
   formatDimensions,
-  maxUniformScale,
-  minUniformScale,
-  percentRange,
   resizeProportionally,
   scaleDimensions,
   type Axis,
@@ -21,6 +19,8 @@ interface Props {
   value: Dimensions;
   error: string | null;
   onChange: (dims: Dimensions) => void;
+  /** Scale factors the shop allows (within the printer's limits). */
+  range: ScaleRange;
   /** Price of the bare print at a given size, shown on the quick-pick buttons. */
   priceLabel: (dims: Dimensions) => string;
 }
@@ -30,16 +30,15 @@ const PRESET_SCALES = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const percent = (factor: number) => `${Math.round(factor * 100)}%`;
 
 /** Size picker that always keeps the model's proportions: editing one side rescales the others. */
-export function DimensionsInput({ model, value, error, onChange, priceLabel }: Props) {
+export function DimensionsInput({ model, value, error, onChange, priceLabel, range: scales }: Props) {
   const helpId = `${useId()}-dimensions-help`;
-  const minScale = minUniformScale(model);
-  const maxScale = maxUniformScale(model);
-  const presets = [
-    ...PRESET_SCALES.filter((f) => f >= minScale && f <= maxScale && Math.abs(f - maxScale) > 0.02),
-    maxScale,
-  ];
+  // Whole percents, rounded inwards so both ends can be ordered.
+  const range = { min: Math.ceil(scales.min * 100 - 1e-9), max: Math.floor(scales.max * 100 + 1e-9) };
+  const minScale = range.min / 100;
+  const maxScale = range.max / 100;
+  const inside = PRESET_SCALES.filter((f) => f > minScale + 0.02 && f < maxScale - 0.02);
+  const presets = [minScale, ...inside, ...(maxScale > minScale ? [maxScale] : [])];
   const scale = currentScale(model, value);
-  const range = percentRange(model);
   // The thumb can't go past the printable range, even if a typed size does (that shows an error).
   const sliderPercent = Math.min(range.max, Math.max(range.min, Math.round((scale ?? 1) * 100)));
 
@@ -72,7 +71,7 @@ export function DimensionsInput({ model, value, error, onChange, priceLabel }: P
               onClick={() => onChange(dims)}
             >
               <span className="size-preset__label">
-                {isMax ? t("Max") : factor === 1 ? t("Original") : percent(factor)}
+                {factor === 1 ? t("Original") : isMax ? t("Max") : factor === minScale ? t("Min") : percent(factor)}
               </span>
               <span className="size-preset__price">{priceLabel(dims)}</span>
             </button>
@@ -127,7 +126,7 @@ export function DimensionsInput({ model, value, error, onChange, priceLabel }: P
 
       <p id={helpId} className={`field__help dimensions__help ${error ? 'is-error' : ''}`}>
         {error ??
-          proportionalSizeHelp(PRINT_MIN_MM, PRINT_MAX_MM)}
+          proportionalSizeHelp(range.min, range.max)}
       </p>
     </fieldset>
   );

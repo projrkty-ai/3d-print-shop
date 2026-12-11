@@ -4,8 +4,11 @@ import cors from 'cors';
 import { fileURLToPath } from 'node:url';
 import { adminAuth } from './auth';
 import { t } from './i18n';
-import type { Collections } from './db';
+import type { Storage } from './storage';
 import { errorHandler, HttpError, notFound } from './http';
+import { createMailer, type Mailer } from './mail/mailer';
+import { emailTemplatesRouter } from './routes/emailTemplates';
+import { legacyCustomOrdersRouter, legacyProjectOrdersRouter } from './routes/legacyOrders';
 import { modelFilesRouter } from './routes/modelFiles';
 import { ordersRouter } from './routes/orders';
 import { productsRouter } from './routes/products';
@@ -14,16 +17,30 @@ import { reportsRouter } from './routes/reports';
 import { reviewsRouter } from './routes/reviews';
 import { sharedConfigurationsRouter } from './routes/sharedConfigurations';
 import { productAssetsRouter } from './routes/productAssets';
+import { modelSearchRouter } from './routes/modelSearch';
+import { settingsRouter } from './routes/settings';
+import { printersRouter } from './routes/printers';
+import { printerModelsRouter } from './routes/printerModels';
+import { printSettingsRouter } from './routes/printSettings';
+import { projectProductsRouter } from './routes/projectProducts';
+import { uploadsRouter } from './routes/uploads';
+import { modelSearchFromEnv, type ModelSearch } from './modelSearch';
 
 const randomRequestId = () => randomUUID();
 
 interface AppOptions {
-  db: Collections;
+  db: Storage;
   adminToken: string;
   allowedOrigins?: string[];
+  /** Sends emails to customers; without one, sending is reported as not configured. */
+  mailer?: Mailer;
+  /** External model search; defaults to the sources configured in the environment. */
+  modelSearch?: ModelSearch;
 }
 
-export function createApp({ db, adminToken, allowedOrigins = [] }: AppOptions) {
+export function createApp({
+  db, adminToken, allowedOrigins = [], mailer = createMailer({ from: 'PrintForge <no-reply@localhost>' }), modelSearch = modelSearchFromEnv(),
+}: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', process.env.TRUST_PROXY === '1' ? 1 : false);
@@ -46,7 +63,8 @@ export function createApp({ db, adminToken, allowedOrigins = [] }: AppOptions) {
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     credentials: true,
     allowedHeaders: ['Content-Type', 'Authorization', 'X-File-Name', 'X-Request-ID'],
-    exposedHeaders: ['X-Total-Count', 'X-Request-ID', 'Retry-After'],
+    // Downloads of project files name the file and its format (frontends on another origin read them).
+    exposedHeaders: ['X-Total-Count', 'X-Request-ID', 'Retry-After', 'Content-Disposition', 'X-Model-Format'],
   }));
   const publicHits = new Map<string, { count: number; resetAt: number }>();
   let nextSweep = 0;
@@ -93,12 +111,23 @@ export function createApp({ db, adminToken, allowedOrigins = [] }: AppOptions) {
   });
   api.use('/products', productsRouter(db, auth));
   api.use('/product-assets', productAssetsRouter(db));
-  api.use('/orders', ordersRouter(db, auth));
+  api.use('/orders', ordersRouter(db, mailer, modelSearch, auth));
+  api.use('/uploads', uploadsRouter(db));
+  api.use('/email-templates', emailTemplatesRouter(db, mailer, auth));
+  api.use('/print-settings', printSettingsRouter(db, auth));
+  api.use('/project-products', projectProductsRouter(db, modelSearch, auth));
   api.use('/reports', reportsRouter(db, auth));
   api.use('/reviews', reviewsRouter(db, auth));
   api.use('/shared-configurations', sharedConfigurationsRouter(db));
   api.use('/model-files', modelFilesRouter(db, auth));
   api.use('/media-files', mediaFilesRouter(db, auth));
+  api.use('/settings', settingsRouter(db, auth));
+  api.use('/printers', printersRouter(db, auth));
+  api.use('/printer-models', printerModelsRouter(db, auth));
+  api.use('/model-search', modelSearchRouter(modelSearch));
+  // Former order endpoints of storefronts with separate order kinds.
+  api.use('/custom-orders', legacyCustomOrdersRouter(db, modelSearch));
+  api.use('/project-orders', legacyProjectOrdersRouter(db, modelSearch));
   api.use(() => {
     throw notFound('Endpoint');
   });

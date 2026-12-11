@@ -1,18 +1,18 @@
 import { t, tText } from './i18n';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { ObjectId } from 'mongodb';
+import { readFile as readLocalFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { decodeImageDataUrl } from './textures';
-import type { Order, OrderItem, Product } from './domain/types';
-import { ORDER_TRANSITIONS, type GuestActionInput, type GuestOrderWorkflow, type ManufacturingAsset, type ManufacturingPackage, type OrderWorkflow, type RemakeJob, type WorkflowActionInput } from '../../shared/domain/orderWorkflow';
-import { modelFileId, withoutOrderSecrets, type Collections } from './db';
+import type { CatalogModel, Order, OrderItem, OrderStatus, Product } from './domain/types';
+import { withOrderMutation } from './catalogMutation';
+import { INSPECTION_STATUSES, needsCorrection, PRE_PRODUCTION_STATUSES, type GuestActionInput, type GuestOrderWorkflow, type ManufacturingAsset, type ManufacturingPackage, type OrderWorkflow, type RemakeJob, type WorkflowActionInput } from '../../shared/domain/orderWorkflow';
+import { customizationSurfaces, extrudedTextChoice } from './domain/utils/customization';
+import { decorationLayoutFor } from './domain/utils/decorationLayout';
 import { HttpError, notFound } from './http';
+import { modelFileId, readFile, type Storage, type StoredOrderChanges } from './storage';
 import { templateStl } from './templateGeometry';
-import { orderUpdate as orderPatch } from './schemas';
 import { canonicalJson } from '../../shared/domain/utils/canonicalJson';
 import { templateVolumeCm3 } from '../../shared/domain/utils/productFeatures';
-export { orderPatch };
 
 export const digest = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 const revision = z.number().int().nonnegative();
@@ -72,59 +72,71 @@ function requireInspections(order: Order, w: OrderWorkflow) {
     }
   }
 }
-export async function mutateOrder(db: Collections, id: string, expected: number, mutate: (order: Order, w: OrderWorkflow) => Partial<Order>) {
-  const order = await db.orders.findOne({ id });
-  if (!order) throw notFound('Order');
-  const w = structuredClone(workflowOf(order));
-  if (w.revision !== expected) throw new HttpError(409, tText('Order changed. Reload before retrying.'));
-  const changes = mutate(order, w);
-  w.revision++;
-  const updated = await db.orders.findOneAndUpdate(
-    { id, ...(order.workflow ? { 'workflow.revision': expected } : { workflow: { $exists: false } }) },
-    { $set: { ...changes, workflow: w, updatedAt: new Date().toISOString() } },
-    { ...withoutOrderSecrets, returnDocument: 'after' },
-  );
-  if (!updated) throw new HttpError(409, tText('Order changed. Reload before retrying.'));
-  return updated;
-}
-export function patchOrder(order: Order, w: OrderWorkflow, input: z.infer<typeof orderPatch>): Partial<Order> {
-  const { status, adminNote, trackingUrl, correction, note: operatorNote } = input;
-  if (status && status !== order.status) {
-    if (!ORDER_TRANSITIONS[order.status].includes(status) && !correction) throw new HttpError(409, tText('Invalid transition. Use an explicit correction with a reason.'));
-    if (correction && !operatorNote) throw new HttpError(400, tText('A correction reason is required.'));
-    const production = status === 'printing';
-    // A correction may skip the printing status, but never the approval that gates it.
-    const skipsProduction = (status === 'shipped' || status === 'delivered')
-      && ['pending', 'paid', 'cancelled'].includes(order.status);
-    if (production || skipsProduction) {
-      requireApproval(w);
-      // Restarted production uses the latest approval; proofs made after delivery belong to remakes.
-      if (w.proofRequired && (w.productionProofVersion === undefined || !w.deliveredAt)) {
-        w.productionProofVersion = w.proofs.at(-1)?.version;
-      }
+/**
+ * Changes an order and counts its workflow revision up. With the `expected` revision (the one the
+ * sender saw) an order changed since is refused; without it the change is made to the order as it is
+ * now. `mutate` may edit `w`, returns the order's other changes, and runs again if another process
+ * saved the order in the meantime.
+ */
+export async function mutateOrder(
+  db: Storage, id: string, expected: number | undefined,
+  mutate: (order: Order, w: OrderWorkflow) => StoredOrderChanges | Promise<StoredOrderChanges>,
+): Promise<Order> {
+  return withOrderMutation(db, async () => {
+    for (let attempt = 1; ; attempt++) {
+      const order = await db.orders.get(id);
+      if (!order) throw notFound('Order');
+      const w = structuredClone(workflowOf(order));
+      if (expected !== undefined && w.revision !== expected) throw new HttpError(409, tText('Order changed. Reload before retrying.'));
+      const changes = await mutate(order, w);
+      w.revision++;
+      const updated = await db.orders.update(id, { ...changes, workflow: w, updatedAt: new Date().toISOString() }, order.workflow?.revision ?? null);
+      if (updated) return updated;
+      if (expected !== undefined || attempt >= 5) throw new HttpError(409, tText('Order changed. Reload before retrying.'));
     }
-    if (status === 'shipped' || status === 'delivered') requireInspections(order, w);
-    const at = new Date().toISOString();
-    w.history.push({ at, from: order.status, to: status, correction, ...(operatorNote && { note: operatorNote }) });
-    if (status === 'delivered' && !w.deliveredAt) w.deliveredAt = at;
+  });
+}
+
+/**
+ * Records a status change in the workflow history, after checking what every way of changing the
+ * status must respect: unusual moves need a correction with a reason, production needs the approval
+ * of a required proof, and shipping needs passed inspections.
+ */
+export function changeStatus(order: Order, w: OrderWorkflow, status: OrderStatus, { correction = false, reason }: { correction?: boolean; reason?: string }) {
+  const operatorNote = reason?.trim();
+  if (needsCorrection(order, status) && !correction) throw new HttpError(409, tText('Invalid transition. Use an explicit correction with a reason.'));
+  if (correction && !operatorNote) throw new HttpError(400, tText('A correction reason is required.'));
+  const production = status === 'queued' || status === 'printing';
+  // A correction may skip the printing status, but never the approval that gates it.
+  const skipsProduction = (status === 'done' || status === 'shipped' || status === 'delivered')
+    && [...PRE_PRODUCTION_STATUSES, 'rejected', 'cancelled'].includes(order.status);
+  if (production || skipsProduction) {
+    requireApproval(w);
+    // Restarted production uses the latest approval; proofs made after delivery belong to remakes.
+    if (w.proofRequired && (w.productionProofVersion === undefined || !w.deliveredAt)) {
+      w.productionProofVersion = w.proofs.at(-1)?.version;
+    }
   }
-  return { ...(status && { status }), ...(adminNote !== undefined && { adminNote }), ...(trackingUrl !== undefined && { trackingUrl }) };
+  if (status === 'shipped' || status === 'delivered') requireInspections(order, w);
+  const at = new Date().toISOString();
+  w.history.push({ at, from: order.status, to: status, correction, ...(operatorNote && { note: operatorNote }) });
+  if (status === 'delivered' && !w.deliveredAt) w.deliveredAt = at;
 }
 function validUnit(order: Order, line: number, unit: number) {
   if (!order.items[line] || unit > order.items[line].quantity) throw new HttpError(400, tText('Unknown order line or unit.'));
 }
-export function applyWorkflowAction(order: Order, w: OrderWorkflow, input: z.infer<typeof workflowAction>, imageAssetId?: string): Partial<Order> {
+export function applyWorkflowAction(order: Order, w: OrderWorkflow, input: z.infer<typeof workflowAction>, imageAssetId?: string): StoredOrderChanges {
   const at = new Date().toISOString();
   if (input.action === 'policy') {
-    if (order.status !== 'pending' && order.status !== 'paid') throw new HttpError(409, tText('Review and inspection policy must be set before production.'));
+    if (!PRE_PRODUCTION_STATUSES.includes(order.status)) throw new HttpError(409, tText('Review and inspection policy must be set before production.'));
     if (!input.proofRequired && w.proofs.length > 0) throw new HttpError(409, tText('A published proof cannot bypass customer approval.'));
     Object.assign(w, { proofRequired: input.proofRequired, inspectionRequired: input.inspectionRequired, checklist: input.checklist, defectWindowDays: input.defectWindowDays });
   } else if (input.action === 'proof') {
-    if (!['pending', 'paid', 'delivered'].includes(order.status)) throw new HttpError(409, tText('Proofs must be prepared before production, or after delivery for a remake correction.'));
+    if (!PRE_PRODUCTION_STATUSES.includes(order.status) && order.status !== 'delivered') throw new HttpError(409, tText('Proofs must be prepared before production, or after delivery for a remake correction.'));
     w.proofRequired = true;
     w.proofs.push({ version: (w.proofs.at(-1)?.version ?? 0) + 1, createdAt: at, description: input.description, ...(imageAssetId && { imageAssetId }) });
   } else if (input.action === 'inspection') {
-    if (!['printing', 'shipped', 'delivered'].includes(order.status)) throw new HttpError(409, tText('Inspect units only after production has started.'));
+    if (!INSPECTION_STATUSES.includes(order.status)) throw new HttpError(409, tText('Inspect units only after production has started.'));
     validUnit(order, input.line, input.unit);
     if (input.checks.length !== w.checklist.length || !w.checklist.every((label, i) => input.checks[i]?.label === label)) throw new HttpError(400, tText('Submit the complete current checklist in order.'));
     if (input.outcome === 'pass' && input.checks.some((c) => !c.passed)) throw new HttpError(400, tText('A passing inspection requires every check to pass.'));
@@ -154,24 +166,28 @@ export function applyWorkflowAction(order: Order, w: OrderWorkflow, input: z.inf
   }
   return {};
 }
-const mapTextures = (item: OrderItem, texture: (current: string | null, plateId?: string) => string | null): OrderItem => ({
-  ...item, customization: {
-    ...item.customization, textureDataUrl: texture(item.customization.textureDataUrl),
-    ...(item.customization.plates && { plates: Object.fromEntries(Object.entries(item.customization.plates).map(([id, surface]) =>
+/** Catalog items only: other models carry no texture images. */
+function mapTextures(item: OrderItem, texture: (current: string | null, plateId?: string) => string | null): OrderItem {
+  if (item.model.source !== 'catalog') return item;
+  const { customization } = item.model;
+  return { ...item, model: { ...item.model, customization: {
+    ...customization, textureDataUrl: texture(customization.textureDataUrl),
+    ...(customization.plates && { plates: Object.fromEntries(Object.entries(customization.plates).map(([id, surface]) =>
       [id, { ...surface, textureDataUrl: texture(surface.textureDataUrl, id) }])) }),
-  },
-});
+  } } };
+}
 /**
  * Remakes are stored without texture images: ordered items never change, and repeating megabytes of
  * images for every remake would outgrow MongoDB's 16 MB document limit. Older remakes kept their own.
  */
 function remakeItems(order: Order, w: OrderWorkflow, remake: RemakeJob): OrderItem[] {
   const source = w.defects.find((d) => d.id === remake.defectId) ?? w.inspections.find((i) => i.id === remake.inspectionId);
-  const original = source && order.items[source.line]?.customization;
+  const model = source && order.items[source.line]?.model;
+  const original = model?.source === 'catalog' ? model.customization : undefined;
   return remake.items.map((item) => mapTextures(item, (current, plateId) => current
     ?? (plateId === undefined ? original : original?.plates?.[plateId])?.textureDataUrl ?? null));
 }
-export function applyGuestAction(order: Order, w: OrderWorkflow, input: z.infer<typeof guestAction>, evidenceAssetId?: string): Partial<Order> {
+export function applyGuestAction(order: Order, w: OrderWorkflow, input: z.infer<typeof guestAction>, evidenceAssetId?: string): StoredOrderChanges {
   const at = new Date().toISOString();
   if (input.action === 'proof') {
     const proof = w.proofs.at(-1);
@@ -187,28 +203,21 @@ export function applyGuestAction(order: Order, w: OrderWorkflow, input: z.infer<
   return {};
 }
 
-async function readAsset(db: Collections, id: string) {
-  const stream = db.orderAssets.openDownloadStream(new ObjectId(id));
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
-  return Buffer.concat(chunks);
-}
-export async function withWorkflowImage<T>(db: Collections, dataUrl: string | undefined, work: (assetId?: string) => Promise<T>): Promise<T> {
+export async function withWorkflowImage<T>(db: Storage, dataUrl: string | undefined, work: (assetId?: string) => Promise<T>): Promise<T> {
   if (!dataUrl) return work();
   const { data: bytes, mime } = await decodeImageDataUrl(dataUrl, 'Private image bytes do not match the declared image format.');
-  const upload = db.orderAssets.openUploadStream('private-workflow-image', { metadata: { mime, sha256: digest(bytes) } });
-  await new Promise<void>((resolve, reject) => { upload.on('finish', resolve).on('error', reject); upload.end(bytes); });
-  try { return await work(upload.id.toHexString()); }
-  catch (error) { await db.orderAssets.delete(upload.id); throw error; }
+  const assetId = await db.orderAssets.upload('private-workflow-image', bytes, { mime, sha256: digest(bytes) });
+  try { return await work(assetId); }
+  catch (error) { await db.orderAssets.delete(assetId); throw error; }
 }
-async function imageDataUrl(db: Collections, id: string): Promise<string> {
-  const file = await db.orderAssets.find({ _id: new ObjectId(id) }).next();
-  if (!file) throw new HttpError(409, tText('Private evidence image is missing.'));
-  const bytes = await readAsset(db, id);
-  if (digest(bytes) !== file.metadata?.sha256) throw new HttpError(409, tText('Private evidence image checksum mismatch.'));
-  return `data:${file.metadata?.mime};base64,${bytes.toString('base64')}`;
+async function imageDataUrl(db: Storage, id: string): Promise<string> {
+  const file = await db.orderAssets.find(id);
+  const bytes = file && await readFile(db.orderAssets, id);
+  if (!bytes) throw new HttpError(409, tText('Private evidence image is missing.'));
+  if (digest(bytes) !== file.metadata.sha256) throw new HttpError(409, tText('Private evidence image checksum mismatch.'));
+  return `data:${file.metadata.mime};base64,${bytes.toString('base64')}`;
 }
-export async function hydrateOrderWorkflow(db: Collections, order: Order, guest = false): Promise<Order> {
+export async function hydrateOrderWorkflow(db: Storage, order: Order, guest = false): Promise<Order> {
   const copy = structuredClone(order);
   const w = copy.workflow;
   if (!w) return copy;
@@ -223,94 +232,121 @@ export async function hydrateOrderWorkflow(db: Collections, order: Order, guest 
 export function workflowAssetIds(order: Order): string[] {
   const w = workflowOf(order);
   return [...new Set([
-    ...order.items.flatMap((i) => i.manufacturing?.assets.map((a) => a.id) ?? []),
+    ...order.items.flatMap(({ model }) => (model.source === 'catalog' && model.manufacturing?.assets.map((a) => a.id)) || []),
     ...w.proofs.flatMap((p) => p.imageAssetId ? [p.imageAssetId] : []),
     ...w.defects.flatMap((d) => d.evidenceAssetId ? [d.evidenceAssetId] : []),
   ])];
 }
-/** `pinnedModels` lets the lines of one order share a single copy of each source model. */
-export async function pinManufacturing(db: Collections, item: OrderItem, product: Product, productsById?: Map<string, Product>,
-  pinnedModels = new Map<string, ManufacturingAsset>()): Promise<OrderItem> {
+const BUNDLED_MODELS = ['twisted-star-vase.stl', 'twisted-star-vase.3mf', 'tricolor-star-vase.3mf', 'star-vase-project.3mf'];
+const BUNDLED_TEXTURES = ['textures/terrazzo.png', 'textures/sunset.png', 'textures/waves.png'];
+
+/** A file bundled with the API under /models, or null when the URL isn't one of `names`. */
+async function readBundled(url: string, names: string[]): Promise<Buffer | null> {
+  const name = url.startsWith('/models/') ? url.slice('/models/'.length) : '';
+  return names.includes(name) ? readLocalFile(new URL(`../public/models/${name}`, import.meta.url)) : null;
+}
+
+async function readModel(db: Storage, product: Product, url: string): Promise<Buffer> {
+  const id = modelFileId(url);
+  const bytes = id ? await readFile(db.modelFiles, id) : await readBundled(url, BUNDLED_MODELS);
+  if (!bytes) throw new HttpError(400, t(id ? 'modelMissing' : 'modelNotPinnable', product.name));
+  return bytes;
+}
+
+async function readShopTexture(db: Storage, product: Product, texture: { name: string; url: string }): Promise<Buffer> {
+  const id = /^\/api\/media-files\/([a-f0-9]{24})$/i.exec(texture.url)?.[1];
+  const bytes = id ? await readFile(db.mediaFiles, id.toLowerCase()) : await readBundled(texture.url, BUNDLED_TEXTURES);
+  if (!bytes) throw new HttpError(400, t('shopTextureMissing', texture.name, product.name));
+  return bytes;
+}
+
+/** Shop textures applied to the item, once each: plates often share one. */
+function shopTextures(model: CatalogModel) {
+  const textures = [model.texture, ...(model.plates ?? []).map((plate) => plate.appearance?.texture)]
+    .flatMap((texture) => texture?.source === 'library' ? [texture] : []);
+  return [...new Map(textures.map((texture) => [texture.url, texture])).values()];
+}
+
+/** `pinnedFiles` (by source URL) lets the lines of one order share a single copy of each model and shop texture. */
+export async function pinManufacturing(db: Storage, item: OrderItem<CatalogModel>, product: Product, productsById?: Map<string, Product>,
+  pinnedFiles = new Map<string, ManufacturingAsset>()): Promise<OrderItem<CatalogModel>> {
+  const { customization } = item.model;
   const assets: ManufacturingAsset[] = [];
-  const shared = product.mesh ? pinnedModels.get(product.mesh.url) : undefined;
+  /** Uploaded by this line; deleted again when the line fails. */
+  const uploaded: string[] = [];
+  const pin = async (name: string, bytes: Buffer, sourceUrl?: string) => {
+    const id = await db.orderAssets.upload(name, bytes, {});
+    uploaded.push(id);
+    const asset: ManufacturingAsset = { id, name, sha256: digest(bytes), sizeBytes: bytes.length, ...(sourceUrl && { sourceUrl }) };
+    assets.push(asset);
+    if (sourceUrl) pinnedFiles.set(sourceUrl, asset);
+  };
+  const pinSource = async (name: string, sourceUrl: string, read: () => Promise<Buffer>) => {
+    const shared = pinnedFiles.get(sourceUrl);
+    if (shared) assets.push({ ...shared, name });
+    else await pin(name, await read(), sourceUrl);
+  };
   try {
     if (product.template) {
-      const bytes = templateStl(product, item.customization);
-      const name = `organizer-v${product.template.version}-${item.customization.template!.compartments}.stl`;
-      const upload = db.orderAssets.openUploadStream(name);
-      await new Promise<void>((resolve, reject) => { upload.on('finish', resolve).on('error', reject); upload.end(bytes); });
-      assets.push({ id: upload.id.toHexString(), name, sha256: digest(bytes), sizeBytes: bytes.length });
+      await pin(`organizer-v${product.template.version}-${customization.template!.compartments}.stl`, templateStl(product, customization));
     }
-    if (shared) assets.push({ ...shared, name: product.mesh!.fileName });
-    else if (product.mesh) {
-      const id = modelFileId(product.mesh.url);
-      const bundledNames = ['twisted-star-vase.stl', 'twisted-star-vase.3mf', 'tricolor-star-vase.3mf', 'star-vase-project.3mf'];
-      const bundledName = product.mesh.url.startsWith('/models/') ? product.mesh.url.slice('/models/'.length) : '';
-      let bytes: Buffer;
-      if (id) {
-        const chunks: Buffer[] = [];
-        if (!await db.modelFiles.find({ _id: id }).next()) throw new HttpError(400, t('modelMissing', product.name));
-        for await (const chunk of db.modelFiles.openDownloadStream(id)) chunks.push(Buffer.from(chunk));
-        bytes = Buffer.concat(chunks);
-      } else if (bundledNames.includes(bundledName)) {
-        bytes = await readFile(new URL(`../public/models/${bundledName}`, import.meta.url));
-      } else {
-        throw new HttpError(400, t('modelNotPinnable', product.name));
-      }
-      const upload = db.orderAssets.openUploadStream(product.mesh.fileName);
-      await new Promise<void>((resolve, reject) => { upload.on('finish', resolve).on('error', reject); upload.end(bytes); });
-      const asset = { id: upload.id.toHexString(), name: product.mesh.fileName, sha256: digest(bytes), sizeBytes: bytes.length, sourceUrl: product.mesh.url };
-      assets.push(asset);
-      pinnedModels.set(product.mesh.url, asset);
+    const { mesh } = product;
+    if (mesh) await pinSource(mesh.fileName, mesh.url, () => readModel(db, product, mesh.url));
+    for (const texture of shopTextures(item.model)) {
+      await pinSource(`shop-texture-${texture.id}`, texture.url, () => readShopTexture(db, product, texture));
     }
-    const textures = [item.customization, ...Object.values(item.customization.plates)];
+    const textures = [customization, ...Object.values(customization.plates)];
     for (const [index, surface] of textures.entries()) if (surface.textureDataUrl) {
-      const bytes = Buffer.from(surface.textureDataUrl.slice(surface.textureDataUrl.indexOf(',') + 1), 'base64');
-      const name = `texture-${index}`;
-      const upload = db.orderAssets.openUploadStream(name);
-      await new Promise<void>((resolve, reject) => { upload.on('finish', resolve).on('error', reject); upload.end(bytes); });
-      assets.push({ id: upload.id.toHexString(), name, sha256: digest(bytes), sizeBytes: bytes.length });
+      await pin(`texture-${index}`, Buffer.from(surface.textureDataUrl.slice(surface.textureDataUrl.indexOf(',') + 1), 'base64'));
     }
     const model = { ...product.model, shape: product.shape };
-    const referenced = item.customization.fitWith && productsById?.get(item.customization.fitWith.productId);
+    const referenced = customization.fitWith && productsById?.get(customization.fitWith.productId);
     const fitReference = referenced ? { productId: referenced.id, productRevision: referenced.revision ?? 1,
       model: referenced.model, ...(referenced.component && { component: referenced.component }) } : undefined;
-    const preparedVolumeCm3 = product.template && item.customization.template
-      ? templateVolumeCm3(product, item.customization.template.compartments)
-        * item.customization.dimensions.widthMm / product.model.widthMm
-        * item.customization.dimensions.depthMm / product.model.depthMm
-        * item.customization.dimensions.heightMm / product.model.heightMm
+    const preparedVolumeCm3 = product.template && customization.template
+      ? templateVolumeCm3(product, customization.template.compartments)
+        * customization.dimensions.widthMm / product.model.widthMm
+        * customization.dimensions.depthMm / product.model.depthMm
+        * customization.dimensions.heightMm / product.model.heightMm
       : undefined;
     const specification = { model, material: product.material, materialProfile: product.materialProfile,
-      template: product.template, mesh: product.mesh, customization: item.customization,
-      rights: product.rights, component: product.component, engravingRegion: product.engravingRegion, fitReference, preparedVolumeCm3 };
-    return { ...item, manufacturing: { productRevision: product.revision ?? 1,
+      template: product.template, mesh: product.mesh, customization,
+      rights: product.rights, component: product.component, engravingRegion: product.engravingRegion, fitReference, preparedVolumeCm3,
+      decorationLayout: product.decorationLayout,
+      printVariants: [item.model.printVariant, ...(item.model.plates ?? []).map((plate) => plate.appearance?.printVariant)].filter((variant) => !!variant) };
+    const manualDecoration = textures.some((surface) => !!(surface.engravingText.trim() || surface.textureDataUrl || surface.textureId))
+      || customizationSurfaces(product, customization).some(({ plate, choices }) =>
+        extrudedTextChoice(decorationLayoutFor(product, plate), choices) !== null);
+    return { ...item, model: { ...item.model, manufacturing: { productRevision: product.revision ?? 1,
       material: product.material, ...(product.materialProfile && { materialProfile: product.materialProfile }),
       specificationSha256: digest(canonicalJson(specification)), model, ...(product.template && { template: product.template }),
       ...(product.rights && { rights: product.rights }), ...(product.component && { component: product.component }),
       ...(product.engravingRegion && { engravingRegion: product.engravingRegion }), ...(fitReference && { fitReference }),
       geometryAtOrderedDimensions: !!product.template,
       ...(preparedVolumeCm3 !== undefined && { preparedVolumeCm3 }),
-      mesh: product.mesh, assets, manualDecoration: textures.some((p) => !!(p.engravingText.trim() || p.textureDataUrl)) } };
+      mesh: product.mesh, assets, manualDecoration } } };
   } catch (error) {
-    // The line that first pinned a shared model owns it; the caller cleans that line up.
-    for (const asset of assets) if (asset.id !== shared?.id) await db.orderAssets.delete(new ObjectId(asset.id));
+    // The line that first pinned a shared file owns it; the caller cleans that line up.
+    for (const id of uploaded) await db.orderAssets.delete(id);
     throw error;
   }
 }
-export async function manufacturingPackage(db: Collections, order: Order, remakeId?: string): Promise<ManufacturingPackage> {
+const isCatalogItem = (item: OrderItem): item is OrderItem<CatalogModel> => item.model.source === 'catalog';
+
+export async function manufacturingPackage(db: Storage, order: Order, remakeId?: string): Promise<ManufacturingPackage> {
   const w = workflowOf(order);
   const remake = remakeId ? w.remakes.find((r) => r.id === remakeId) : undefined;
   if (remakeId && !remake) throw new HttpError(404, tText('Remake not found.'));
   const items = remake ? remakeItems(order, w, remake) : order.items;
-  if (items.some((i) => !i.manufacturing)) throw new HttpError(409, tText('Historical order has no pinned model revision; a reproducible package is unavailable.'));
+  if (!items.every(isCatalogItem)) throw new HttpError(409, tText('Manufacturing packages are available for catalog products only.'));
+  if (items.some((i) => !i.model.manufacturing)) throw new HttpError(409, tText('Historical order has no pinned model revision; a reproducible package is unavailable.'));
   const assets = [];
   const included = new Set<string>();
-  for (const item of items) for (const asset of item.manufacturing!.assets) {
+  for (const item of items) for (const asset of item.model.manufacturing!.assets) {
     if (included.has(asset.id)) continue;
     included.add(asset.id);
-    const bytes = await readAsset(db, asset.id);
-    if (digest(bytes) !== asset.sha256) throw new HttpError(409, tText('Pinned asset checksum mismatch.'));
+    const bytes = await readFile(db.orderAssets, asset.id);
+    if (!bytes || digest(bytes) !== asset.sha256) throw new HttpError(409, tText('Pinned asset checksum mismatch.'));
     assets.push({ ...asset, base64: bytes.toString('base64') });
   }
   const storedProof = remake?.proof ?? w.proofs.find((p) => p.version === w.productionProofVersion);
@@ -322,5 +358,5 @@ export async function manufacturingPackage(db: Collections, order: Order, remake
   if (proof?.decision) delete proof.decision.comment;
   return { format: 'printforge-manufacturing-v1', orderId: order.id, revision: w.revision,
     ...(remake && { remakeId: remake.id }), ...(proof && { proof }),
-    items, assets, instructions: 'Use pinned geometry/template with ordered dimensions, plate selections and filament mapping. Generated template STL assets with geometryAtOrderedDimensions=true are already scaled to the ordered millimeters; do not scale them again. Lettering, layout and texture images in customization require manual decoration; they are not baked into uploaded geometry. An attached approved proof defines the agreed decoration arrangement only; it does not authorize changing materials, dimensions or price. No printer G-code is supplied.' };
+    items, assets, instructions: 'Use pinned geometry/template with ordered dimensions, plate selections and filament mapping. Generated template STL assets with geometryAtOrderedDimensions=true are already scaled to the ordered millimeters; do not scale them again. Print each plate with the presets, support and overrides of its printVariant, when it has one. Lettering, layout and texture images in customization require manual decoration; they are not baked into uploaded geometry. Shop textures (texture.source=library) are the assets with the same sourceUrl. Raised 3D lettering is placed by decorationLayout.extrudedText, with the text and size of customization (extrudedText, extrudedSizeMm) when present. An attached approved proof defines the agreed decoration arrangement only; it does not authorize changing materials, dimensions or price. No printer G-code is supplied.' };
 }

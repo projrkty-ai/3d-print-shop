@@ -1,15 +1,13 @@
-import { MongoClient, ObjectId } from 'mongodb';
-import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from './app';
-import { openDatabase, type Collections } from './db';
+import type { Storage } from './storage';
+import { openTestStorage } from './storage/testStorage';
 import { createSeedProducts } from './domain/data/seedProducts';
 import type { Product } from './domain/types';
 
-let mongo: MongoMemoryServer;
-let client: MongoClient;
-let db: Collections;
+let db: Storage;
+let stop: (() => Promise<void>) | undefined;
 let app: ReturnType<typeof createApp>;
 const token = 'product-feature-test';
 const headers = { Authorization: `Bearer ${token}` };
@@ -19,12 +17,10 @@ function body(): Omit<Product, 'id' | 'createdAt' | 'updatedAt'> {
     template: { kind: 'organizer', version: 1, minCompartments: 1, maxCompartments: 5, wallMm: 2 } };
 }
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create();
-  client = await MongoClient.connect(mongo.getUri());
-  db = openDatabase(client.db('assets'));
+  ({ storage: db, stop } = await openTestStorage('assets'));
   app = createApp({ db, adminToken: token });
 }, 120_000);
-afterAll(async () => { await client?.close(); await mongo?.stop(); });
+afterAll(async () => stop?.());
 
 describe('product revisions and safe physical assets', () => {
   it('rejects stale editors atomically, leaves the winner intact and recalculates template volume', async () => {
@@ -96,7 +92,7 @@ describe('product revisions and safe physical assets', () => {
     expect(vertices).toContainEqual([0.05, 0, 0.04]);
     expect(vertices).toContainEqual([-0.05, 0, -0.04]);
 
-    await db.modelFiles.delete(new ObjectId(upload.body.url.split('/').pop()));
+    await db.modelFiles.delete(upload.body.url.split('/').pop());
     const missing = await request(app).get(path).expect(404);
     expect(missing.body.error).toBe('Model file not found.');
   });

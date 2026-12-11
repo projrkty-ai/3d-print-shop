@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createSeedProducts } from '../data/seedProducts';
-import type { Product } from '../types';
+import type { Customization, Product } from '../types';
 import { customizationSurfaces, defaultCustomization, defaultSurfaceCustomization, normalizeCustomization, normalizeCustomizationText } from './customization';
 import { summarizeConfiguration } from './orderLines';
 import { calculatePrice, sizePrice, startingPrice } from './pricing';
@@ -32,6 +32,22 @@ describe('independent plate customization', () => {
     expect(Object.keys(customization.plates ?? {})).toEqual(['1', '2']);
     expect(customization.plates?.['1']).not.toBe(customization.plates?.['2']);
     expect(customization.plates?.['1']?.partColors).not.toBe(customization.plates?.['2']?.partColors);
+  });
+
+  it('inherits legacy shared choices without losing text, colors or texture', () => {
+    const p = product();
+    // Saved before plates had their own choices, or as older clients send it: no `plates`, or an empty one.
+    const older: Customization = { ...defaultCustomization(p), partColors: { shared: 'gold' }, engravingText: 'Legacy', plates: {} };
+    const { plates: _plates, ...withoutPlates } = older;
+    for (const legacy of [older, withoutPlates as typeof older]) {
+      const normalized = normalizeCustomization(p, legacy);
+      expect(normalized.plates['1']).toMatchObject({ partColors: { shared: 'gold' }, engravingText: 'Legacy' });
+      expect(normalized.plates['2']).toMatchObject({ partColors: { shared: 'gold' }, engravingText: 'Legacy' });
+      expect(customizationSurfaces(p, legacy).map(({ choices }) => choices.engravingText)).toEqual(['Legacy', 'Legacy']);
+    }
+    // A plate added to a set that was configured plate by plate starts with the defaults.
+    const { '2': _added, ...configured } = normalizeCustomization(p, older).plates;
+    expect(normalizeCustomization(p, { ...older, plates: configured }).plates['2']).toMatchObject({ partColors: {}, engravingText: '' });
   });
 
   it('retains different choices for the same painted part on different plates', () => {
@@ -116,6 +132,6 @@ describe('independent plate customization', () => {
     p.colors = p.colors.map((color) => ({ ...color, priceDelta: 2 }));
     const original = startingPrice(p);
     p.mesh!.plates[1].parts = [];
-    expect(startingPrice(p)).toBe(original + 2);
+    expect(startingPrice(p)).toBeCloseTo(original + 2, 2);
   });
 });

@@ -1,7 +1,54 @@
-import type { AppearanceSummary, CartItem, Customization, Dimensions, MeshPart, Product, SurfaceCustomization } from '../types';
+import { EXTRUDED_SIZE_FACTORS } from '../config';
+import type {
+  AppearanceSummary, CartItem, Customization, DecorationLayout, Dimensions, ExtrudedTextLayout, MeshPart, MeshPlate, Product,
+  SurfaceCustomization, TextureOption,
+} from '../types';
 import { AXES, baseDimensions } from './sizing';
+import { decorationLayoutFor } from './decorationLayout';
 import { includedProductPlates, plateParts } from './meshPlates';
 import { normalizeEngravingText } from './engraving';
+import { chosenVariant, usesVariantPricing } from './printVariants';
+import { orderDimensions, scalingEnabled } from './scaling';
+
+/** A shop texture the product currently offers, or null (unknown id, or textures are off). */
+export function textureOption(product: Product, id: string | null | undefined): TextureOption | null {
+  if (!id || !product.texture.enabled) return null;
+  return product.texture.options?.find((option) => option.id === id) ?? null;
+}
+
+/** Customers may upload their own picture (older products without the setting always allowed it). */
+export function allowsCustomTexture(product: Product): boolean {
+  return product.texture.enabled && product.texture.allowCustom !== false;
+}
+
+/** True when customers have any texture to apply: a shop texture or their own picture. */
+export function offersTexture(product: Product): boolean {
+  return allowsCustomTexture(product) || (product.texture.enabled && (product.texture.options?.length ?? 0) > 0);
+}
+
+/** Sizes the customer may choose for the 3D lettering, around the shop's size. */
+export function extrudedSizeBounds(lettering: ExtrudedTextLayout): { min: number; max: number } {
+  const round = (value: number) => Math.round(value * 10) / 10;
+  return {
+    min: round(Math.max(1, lettering.sizeMm * EXTRUDED_SIZE_FACTORS.min)),
+    max: round(lettering.sizeMm * EXTRUDED_SIZE_FACTORS.max),
+  };
+}
+
+export function clampExtrudedSizeMm(lettering: ExtrudedTextLayout, sizeMm: number | undefined): number {
+  if (typeof sizeMm !== 'number' || !Number.isFinite(sizeMm)) return lettering.sizeMm;
+  const { min, max } = extrudedSizeBounds(lettering);
+  return Math.round(Math.min(max, Math.max(min, sizeMm)) * 10) / 10;
+}
+
+/** The 3D lettering on a surface — the shop's placement with the customer's text and size — or null. */
+export function extrudedTextChoice(layout: DecorationLayout | undefined, choices: SurfaceCustomization) {
+  const lettering = layout?.extrudedText;
+  if (!lettering) return null;
+  const text = typeof choices.extrudedText === 'string' ? choices.extrudedText : lettering.defaultText;
+  if (!text.trim()) return null;
+  return { lettering, text, sizeMm: clampExtrudedSizeMm(lettering, choices.extrudedSizeMm) };
+}
 
 export function defaultSurfaceCustomization(product: Product): SurfaceCustomization {
   return {
@@ -34,8 +81,13 @@ const isDimensions = (value: Dimensions | null | undefined): value is Dimensions
  * while a customer had it selected) and drops options the product doesn't offer.
  * Dimensions are kept as typed — they are validated separately so the customer sees why.
  */
-function normalizeSurface(product: Product, c: SurfaceCustomization, parts: MeshPart[]): SurfaceCustomization {
+function normalizeSurface(product: Product, c: SurfaceCustomization, parts: MeshPart[], plate?: MeshPlate, priced = true): SurfaceCustomization {
   const fallback = defaultSurfaceCustomization(product);
+  // Sliced products: the chosen print variant, repaired to the default when no longer offered.
+  const variant = priced && usesVariantPricing(product) ? chosenVariant(product, plate ?? null, c) : null;
+  const libraryTexture = textureOption(product, c.textureId);
+  const lettering = decorationLayoutFor(product, plate)?.extrudedText;
+  const letteringSize = lettering && clampExtrudedSizeMm(lettering, c.extrudedSizeMm);
   return {
     colorId: product.colors.some((col) => col.id === c.colorId) ? c.colorId : fallback.colorId,
     // Keep only choices for parts that still exist, with colors that are still offered.
@@ -53,18 +105,36 @@ function normalizeSurface(product: Product, c: SurfaceCustomization, parts: Mesh
       product.colors.some((col) => col.id === c.engravingColorId)
         ? c.engravingColorId
         : null,
-    textureDataUrl: product.texture.enabled ? c.textureDataUrl : null,
+    // A shop texture replaces an uploaded picture; only one texture is applied to a surface.
+    ...(libraryTexture
+      ? { textureDataUrl: null, textureId: libraryTexture.id }
+      : { textureDataUrl: allowsCustomTexture(product) ? c.textureDataUrl : null }),
+    // 3D lettering choices exist only as differences from the shop's suggestion.
+    ...(lettering && typeof c.extrudedText === 'string' && c.extrudedText !== lettering.defaultText && { extrudedText: c.extrudedText }),
+    ...(lettering && letteringSize !== undefined && letteringSize !== lettering.sizeMm && { extrudedSizeMm: letteringSize }),
+    ...(variant && { variantId: variant.id }),
   };
+}
+
+/**
+ * The choices for one plate. Configurations made before plates had their own appearance (or the product
+ * had plates) have none: every plate shares the configuration's own choices. Undefined for a plate that
+ * the shop added to a set configured plate by plate.
+ */
+function plateChoices(c: Customization, plate: MeshPlate): SurfaceCustomization | undefined {
+  return Object.keys(c.plates ?? {}).length > 0 ? c.plates[plate.id] : c;
 }
 
 export function normalizeCustomization(product: Product, c: Customization): Customization {
   const plates = includedProductPlates(product);
   return {
-    ...normalizeSurface(product, c, product.mesh?.parts ?? []),
-    dimensions: isDimensions(c.dimensions) ? c.dimensions : baseDimensions(product.model),
+    // With plates, variants belong to the plates' appearances.
+    ...normalizeSurface(product, c, product.mesh?.parts ?? [], undefined, plates.length === 0),
+    // Products that can't be scaled are always printed at their original size.
+    dimensions: isDimensions(c.dimensions) ? orderDimensions(product, c.dimensions) : baseDimensions(product.model),
     plates: Object.fromEntries(plates.map((plate) => [
       plate.id,
-      normalizeSurface(product, c.plates?.[plate.id] ?? defaultSurfaceCustomization(product), plateParts(product, plate)),
+      normalizeSurface(product, plateChoices(c, plate) ?? defaultSurfaceCustomization(product), plateParts(product, plate), plate),
     ])),
     ...(c.template && { template: { ...c.template } }),
     ...(c.fitWith && { fitWith: { ...c.fitWith, dimensions: { ...c.fitWith.dimensions } } }),
@@ -98,7 +168,25 @@ export function normalizeCustomizationWithReport(product: Product, input: Custom
     delete customization.fitWith;
     changes.push({ plateId: null, field: 'fitWith', before: input.fitWith.productId, after: null });
   }
-  const compare = (before: SurfaceCustomization, after: SurfaceCustomization, plateId: string | null) => {
+  if (isDimensions(input.dimensions) && !scalingEnabled(product)
+    && AXES.some((axis) => Number.isFinite(input.dimensions[axis]) && input.dimensions[axis] !== customization.dimensions[axis])) {
+    const size = (dims: Dimensions) => `${AXES.map((axis) => dims[axis]).join(' × ')} mm`;
+    changes.push({ plateId: null, field: 'dimensions', before: size(input.dimensions), after: size(customization.dimensions) });
+  }
+  const compare = (before: SurfaceCustomization, after: SurfaceCustomization, plateId: string | null, plate?: MeshPlate) => {
+    // Optional choices: absent means the shop's default, which is not a choice that could be lost.
+    for (const field of ['textureId', 'variantId'] as const) {
+      if (before[field] && before[field] !== after[field]) changes.push({ plateId, field, before: before[field], after: after[field] ?? null });
+    }
+    const lettering = decorationLayoutFor(product, plate)?.extrudedText;
+    const text = after.extrudedText ?? lettering?.defaultText ?? null;
+    if (typeof before.extrudedText === 'string' && before.extrudedText !== text) {
+      changes.push({ plateId, field: 'extrudedText', before: before.extrudedText, after: text });
+    }
+    const sizeMm = after.extrudedSizeMm ?? lettering?.sizeMm;
+    if (typeof before.extrudedSizeMm === 'number' && before.extrudedSizeMm !== sizeMm) {
+      changes.push({ plateId, field: 'extrudedSizeMm', before: String(before.extrudedSizeMm), after: sizeMm === undefined ? null : String(sizeMm) });
+    }
     for (const field of ['colorId', 'engravingText', 'engravingFont', 'engravingColorId', 'textureDataUrl'] as const) {
       if (before[field] !== after[field]) changes.push({
         plateId, field, before: before[field], after: after[field],
@@ -113,8 +201,8 @@ export function normalizeCustomizationWithReport(product: Product, input: Custom
   const plates = includedProductPlates(product);
   if (plates.length === 0) compare(input, customization, null);
   for (const plate of plates) {
-    const before = input.plates?.[plate.id];
-    if (before) compare(before, customization.plates[plate.id], String(plate.id));
+    const before = plateChoices(input, plate);
+    if (before) compare(before, customization.plates[plate.id], String(plate.id), plate);
     else changes.push({ plateId: String(plate.id), field: 'plate', before: null, after: plate.name });
   }
   for (const id of Object.keys(input.plates ?? {})) {
@@ -153,8 +241,13 @@ export function copyPlateAppearance(
     if (fields.includes('lettering')) Object.assign(patch, {
       engravingText: source.engravingText, engravingFont: source.engravingFont, engravingColorId: source.engravingColorId,
     });
-    if (fields.includes('texture')) patch.textureDataUrl = source.textureDataUrl;
-    customization.plates[id] = { ...customization.plates[id], ...patch };
+    // The target keeps its own 3D placement; an unchanged suggestion returns the target to its own.
+    if (fields.includes('lettering') && decorationLayoutFor(product, plates.find((entry) => entry.id === sourceId))?.extrudedText) {
+      Object.assign(patch, { extrudedText: source.extrudedText, extrudedSizeMm: source.extrudedSizeMm });
+    }
+    if (fields.includes('texture')) Object.assign(patch, { textureDataUrl: source.textureDataUrl, textureId: source.textureId });
+    // Normalized again: the target may offer no 3D lettering, or a different size range.
+    customization.plates[id] = normalizeSurface(product, { ...customization.plates[id], ...patch }, plateParts(product, plate), plate);
   }
   return { customization, incompatible };
 }
@@ -179,13 +272,13 @@ export function patchCustomizationSurface(
 export function customizationSurfaces(product: Product, c: Customization) {
   const plates = includedProductPlates(product);
   return plates.length > 0
-    ? plates.map((plate) => ({ plate, choices: c.plates[plate.id], parts: plateParts(product, plate) }))
+    ? plates.map((plate) => ({ plate, choices: plateChoices(c, plate)!, parts: plateParts(product, plate) }))
     : [{ plate: null, choices: c, parts: product.mesh?.parts ?? [] }];
 }
 
 export type ConfiguredItem = Pick<
   CartItem,
-  'customization' | 'colorName' | 'colorHex' | 'parts' | 'plates' | 'engravingColor' | 'decorationLayout'
+  'customization' | 'colorName' | 'colorHex' | 'parts' | 'plates' | 'engravingColor' | 'decorationLayout' | 'texture' | 'printVariant'
 >;
 
 export interface ConfiguredItemSurface {
@@ -203,6 +296,8 @@ export function configuredItemSurfaces(item: ConfiguredItem): ConfiguredItemSurf
     engravingColor: item.engravingColor,
     parts: item.parts,
     decorationLayout: item.decorationLayout,
+    texture: item.texture,
+    printVariant: item.printVariant,
   };
   const plates = item.plates?.length ? item.plates : [];
   if (plates.length > 0) {
@@ -226,11 +321,13 @@ export function configuredItemSurfaces(item: ConfiguredItem): ConfiguredItemSurf
 }
 
 export function normalizeCustomizationText(c: Customization): Customization {
+  const normalizeSurfaceText = <T extends SurfaceCustomization>(choices: T): T => ({
+    ...choices,
+    engravingText: normalizeEngravingText(choices.engravingText),
+    ...(typeof choices.extrudedText === 'string' && { extrudedText: normalizeEngravingText(choices.extrudedText) }),
+  });
   return {
-    ...c,
-    engravingText: normalizeEngravingText(c.engravingText),
-    plates: Object.fromEntries(Object.entries(c.plates).map(([id, choices]) => [
-      id, { ...choices, engravingText: normalizeEngravingText(choices.engravingText) },
-    ])),
+    ...normalizeSurfaceText(c),
+    plates: Object.fromEntries(Object.entries(c.plates).map(([id, choices]) => [id, normalizeSurfaceText(choices)])),
   };
 }

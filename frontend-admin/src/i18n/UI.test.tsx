@@ -29,13 +29,21 @@ beforeEach(() => {
   };
   product.engraving.maxLines = 1;
   order = {
-    id: 'original-order-id', number: 'PF-ORIGINAL', status: 'printing',
+    id: 'original-order-id', number: 'PF-ORIGINAL', status: 'printing', source: 'catalog', customerNote: '',
     customer: { name: 'Original Customer', email: 'customer@example.com', address: { line1: 'Original street', city: 'Original city', postalCode: '00-001', country: 'PL' } },
-    items: [], total: 1234.5, currency: 'USD', adminNote: 'Stored English note',
+    items: [], price: { mode: 'fixed', handlingFee: 5, estimated: null, reviewed: null, total: 1234.5 }, currency: 'USD', adminNote: 'Stored English note',
     createdAt: '2026-10-26T12:30:00Z', updatedAt: '2026-10-26T12:30:00Z',
   };
   request = vi.fn<typeof fetch>(async (url, options) => {
     if (String(url).endsWith('/admin/session')) return new Response(null, { status: 401 });
+    if (String(url).endsWith('/log')) return Response.json([]);
+    if (String(url).endsWith('/email-templates/delivery')) return Response.json({ transport: 'smtp', from: 'shop@example.com' });
+    if (String(url).endsWith('/email-preview')) {
+      return Response.json({
+        to: order.customer.email, template: 'shipped', subject: 'Order PF-ORIGINAL is on its way',
+        body: 'Hello Original Customer', required: ['orderNumber'], missing: [],
+      });
+    }
     if (String(url).includes('/orders/')) return Response.json({ ...order, ...(options?.method === 'PATCH' ? JSON.parse(String(options.body)) : {}) });
     if (new URL(String(url), 'http://admin.test').pathname.endsWith('/orders')) return Response.json([order]);
     if (options?.method === 'PUT') return Response.json({ ...product, ...JSON.parse(String(options.body)) });
@@ -144,13 +152,41 @@ describe.each(['en', 'pl'] as const)('%s static administrator UI', (language) =>
     expect(container.textContent).toContain('PF-ORIGINAL');
     const expectedLocale = language === 'pl' ? 'pl-PL' : 'en-US';
     expect(container.textContent).toContain(new Intl.DateTimeFormat(expectedLocale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(order.createdAt)));
-    expect(container.textContent).toContain(new Intl.NumberFormat(expectedLocale, { style: 'currency', currency: 'USD' }).format(order.total));
+    expect(container.textContent).toContain(new Intl.NumberFormat(expectedLocale, { style: 'currency', currency: 'USD' }).format(order.price.total!));
+  });
+
+  it('localizes order processing and the log book without changing saved status IDs, notes or email content', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await open(`/admin/orders/${order.id}`);
+    expect([...container.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(
+      [
+        label('Models', 'Modele'), label('Measurements', 'Pomiary'), label('Order processing', 'Obsługa zamówienia'), label('Log book', 'Dziennik'),
+        label('Price', 'Cena'), label('Customer', 'Klient'), label('Production workflow', 'Proces produkcji'),
+      ],
+    );
+    expect(container.querySelector('textarea')?.value).toBe('Stored English note');
+    expect(container.textContent).toContain('Original street');
+    await act(async () => {
+      const status = container.querySelector('select')!;
+      status.value = 'shipped';
+      status.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(container.textContent).toContain(label('Email the customer about this change', 'Powiadom klienta e-mailem o tej zmianie'));
+    const save = () => [...container.querySelectorAll('button')]
+      .find((button) => button.textContent === label('Save and send email', 'Zapisz i wyślij e-mail'))!;
+    for (let i = 0; i < 100 && save().disabled; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    // The email preview shows the template as the server rendered it, untranslated.
+    expect(container.querySelector('.email-preview')?.textContent).toContain('Order PF-ORIGINAL is on its way');
+    await act(async () => save().click());
+    const write = request.mock.calls.find(([, options]) => options?.method === 'PATCH');
+    expect(JSON.parse(String(write?.[1]?.body))).toEqual({ status: 'shipped', adminNote: 'Stored English note', revision: 0, notify: true });
+    expect(container.querySelector('.order-processing [role="status"]')?.textContent).toBe(label('Changes saved.', 'Zapisano zmiany.'));
   });
 
   it('localizes fulfillment controls without changing saved status IDs or internal notes', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     await open(`/admin/orders/${order.id}`);
-    expect(container.textContent).toContain(label('Fulfilment', 'Realizacja'));
+    expect(container.textContent).toContain(label('Order processing', 'Obsługa zamówienia'));
     expect(container.textContent).toContain(label('Production workflow', 'Proces produkcji'));
     expect(container.textContent).toContain(label('Personalization proof', 'Projekt personalizacji do zatwierdzenia'));
     expect(container.textContent).toContain(label('Record inspection', 'Zapisz kontrolę'));
@@ -164,12 +200,13 @@ describe.each(['en', 'pl'] as const)('%s static administrator UI', (language) =>
       status.value = 'shipped';
       status.dispatchEvent(new Event('change', { bubbles: true }));
     });
+    await act(async () => container.querySelector<HTMLInputElement>('.status-email__notify input')!.click());
     const save = [...container.querySelectorAll('button')].find((button) => button.textContent === label('Save changes', 'Zapisz zmiany'));
     await act(async () => save!.click());
     const write = request.mock.calls.find(([, options]) => options?.method === 'PATCH');
     expect(JSON.parse(String(write?.[1]?.body))).toEqual(expect.objectContaining({
       status: 'shipped', adminNote: 'Stored English note', revision: expect.any(Number),
     }));
-    expect(container.querySelector('[role="status"]')?.textContent).toBe(label('Order updated.', 'Zamówienie zaktualizowane.'));
+    expect(container.querySelector('.order-processing [role="status"]')?.textContent).toBe(label('Changes saved.', 'Zapisano zmiany.'));
   });
 });

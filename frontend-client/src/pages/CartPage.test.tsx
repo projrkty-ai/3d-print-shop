@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { api, ApiError } from '../api/client';
 import { createSeedProducts } from '../data/seedProducts';
+import { placedOrder } from '../testing';
 import type { PlacedOrder } from '../types';
 import { defaultCustomization } from '../utils/customization';
 import { summarizeConfiguration } from '../utils/orderLines';
@@ -18,7 +19,7 @@ const item = { id: 'line', addedAt: '2026-01-01', productId: product.id, product
 const token = 'T'.repeat(43);
 const button = (text: string) => [...container.querySelectorAll('button')].find((entry) => entry.textContent === text);
 const submit = () => act(async () => {
-  container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  container.querySelector('form.checkout')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 });
 const leavingIsBlocked = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
 
@@ -43,7 +44,7 @@ afterEach(async () => {
 
 it('keeps the tracking code when the customer leaves checkout before the order response arrives', async () => {
   let finish!: (order: PlacedOrder) => void;
-  vi.spyOn(api, 'previewOrder').mockResolvedValue({ digest: 'a'.repeat(64), items: [], total: 10, currency: 'USD' });
+  vi.spyOn(api, 'previewOrder').mockResolvedValue({ digest: 'a'.repeat(64), items: [], handlingFee: 0, total: 10, currency: 'USD' });
   vi.spyOn(api, 'createOrder').mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
   await act(async () => root.render(<App />));
   await act(async () => button('Checkout')!.click());
@@ -52,11 +53,7 @@ it('keeps the tracking code when the customer leaves checkout before the order r
   await submit();
   expect(leavingIsBlocked()).toBe(true);
   await act(async () => container.querySelector<HTMLAnchorElement>('a[href="/favorites"]')!.click());
-  await act(async () => finish({
-    id: 'o', number: 'PF-1', status: 'pending', items: [], total: 10, currency: 'USD', adminNote: '', trackingToken: token,
-    customer: { name: 'A', email: 'a@example.com', address: { line1: '', city: '', postalCode: '', country: 'PL' } },
-    createdAt: '2026-01-01', updatedAt: '2026-01-01',
-  }));
+  await act(async () => finish(placedOrder({ trackingToken: token })));
   expect(leavingIsBlocked()).toBe(false);
   expect(location.pathname).toBe('/favorites');
   expect(container.textContent).toContain(token);
@@ -77,14 +74,10 @@ it('keeps the tracking code when the customer leaves checkout before the order r
   expect(sessionStorage.getItem('printforge.lastOrder')).toBeNull();
 });
 
-const placed: PlacedOrder = {
-  id: 'o', number: 'PF-1', status: 'pending', items: [], total: 10, currency: 'USD', adminNote: '', trackingToken: token,
-  customer: { name: 'A', email: 'a@example.com', address: { line1: '', city: '', postalCode: '', country: 'PL' } },
-  createdAt: '2026-01-01', updatedAt: '2026-01-01',
-};
+const placed = placedOrder({ trackingToken: token });
 
 it.each([false, true])('retries a lost confirmation with the same key, even after a reload (changed details: %s)', async (changed) => {
-  vi.spyOn(api, 'previewOrder').mockResolvedValue({ digest: 'a'.repeat(64), items: [], total: 10, currency: 'USD' });
+  vi.spyOn(api, 'previewOrder').mockResolvedValue({ digest: 'a'.repeat(64), items: [], handlingFee: 0, total: 10, currency: 'USD' });
   const create = vi.spyOn(api, 'createOrder').mockRejectedValueOnce(new ApiError(0, 'Connection lost'))
     .mockRejectedValueOnce(new ApiError(400, 'Invalid'))
     .mockResolvedValue({ ...placed, ...(changed && { changesIgnored: true as const }) });
@@ -108,4 +101,20 @@ it.each([false, true])('retries a lost confirmation with the same key, even afte
   expect(JSON.parse(localStorage.getItem('printforge.cart')!)).toHaveLength(changed ? 1 : 0);
   expect(container.textContent!.includes('placed by your earlier attempt')).toBe(changed);
   expect(sessionStorage.getItem('printforge.checkoutKey')).toBeNull();
+});
+
+it('shows the handling fee in the cart and in the order confirmation', async () => {
+  const priced = { ...product, catalogPricing: {
+    ratesPerCm3: { PLA: 0.2, PETG: 0.2, ABS: 0.2, ASA: 0.2, TPU: 0.2, resin: 0.3 }, handlingFee: 5, updatedAt: null,
+  } };
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json([priced])));
+  vi.spyOn(api, 'previewOrder').mockResolvedValue({ digest: 'a'.repeat(64), items: [], handlingFee: 5, total: 15, currency: 'USD' });
+  vi.spyOn(api, 'createOrder').mockResolvedValue({ ...placed, price: { ...placed.price, handlingFee: 5, total: 15 } });
+  await act(async () => root.render(<App />));
+  expect(container.querySelector('.cart__total')?.textContent).toContain('Handling fee per order: $5.00');
+  await act(async () => button('Checkout')!.click());
+  await submit();
+  await submit();
+  expect(container.querySelector('.order-confirmation')?.textContent).toContain('Handling fee per order: $5.00');
+  expect(container.querySelector('.order-confirmation')?.textContent).toContain('Total: $15.00');
 });

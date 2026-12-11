@@ -1,19 +1,30 @@
 import { t } from '../i18n';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { ConfigurationDetails, ItemSwatch } from '../components/ConfiguredItem';
+import { ConfigurationDetails, ItemThumbnail } from '../components/ConfiguredItem';
 import { MAX_QUANTITY } from '../config';
 import { useCart } from '../store/CartContext';
-import { useLastOrder, type LastOrder } from '../store/LastOrderContext';
+import { toLastOrder, useLastOrder, useShownOnPage, type LastOrder } from '../store/LastOrderContext';
+import { useProducts } from '../store/ProductsContext';
+import type { CartItem } from '../types';
+import { customizationTextureErrors } from '../utils/validation';
 import { formatPrice } from '../utils/pricing';
 import { CheckoutForm } from './CheckoutForm';
+import { LoadState } from '../components/LoadState';
 
 export function CartPage() {
-  const { items, total, updateQuantity, removeItem, clear } = useCart();
+  const { items, total, handlingFee, updateQuantity, removeItem, clear } = useCart();
+  const { getProduct, load, reload } = useProducts();
+  /** Texture choices the shop has withdrawn since the item was added; checkout would reject them. */
+  const textureProblems = (item: CartItem) => {
+    const product = getProduct(item.productId);
+    return product ? customizationTextureErrors(product, item.customization) : [];
+  };
   const [checkingOut, setCheckingOut] = useState(false);
   const { lastOrder, setLastOrder } = useLastOrder();
 
-  if (lastOrder && items.length === 0) return <OrderConfirmation order={lastOrder} />;
+  // Orders from other pages are confirmed there; the reminder above the page has their codes.
+  if (lastOrder && (lastOrder.source ?? 'catalog') === 'catalog' && items.length === 0) return <OrderConfirmation order={lastOrder} />;
 
   if (items.length === 0) {
     return (
@@ -26,18 +37,24 @@ export function CartPage() {
     );
   }
 
+  // Never during checkout: that would discard the form and the order's confirmation.
+  if (load.status !== 'ready' && !checkingOut) return <LoadState load={load} onRetry={() => void reload()} loadingText={t("Loading products…")} />;
+
   return (
     <div className="cart">
       <h1>{t("Your cart")}</h1>
       <ul className="cart__items">
         {items.map((item) => (
           <li key={item.id} className="cart-item">
-            <ItemSwatch item={item} />
+            <ItemThumbnail item={item} product={getProduct(item.productId)} />
             <div className="cart-item__info">
               <Link to={`/product/${item.productId}`} className="cart-item__name">
                 {item.productName}
               </Link>
               <ConfigurationDetails item={item} />
+              {textureProblems(item).map(({ message }) => (
+                <p key={message} className="cart-item__problem" role="alert">{message}</p>
+              ))}
               {!checkingOut && <Link to={`/product/${item.productId}?edit=${encodeURIComponent(item.id)}`} className="btn btn--ghost">
                 {t("Edit configuration")}
               </Link>}
@@ -71,6 +88,7 @@ export function CartPage() {
           {t("Clear cart")}
         </button>
         <div className="cart__total">
+          {handlingFee > 0 && <p className="muted">{t("Handling fee per order")}: {formatPrice(handlingFee)}</p>}
           {t("Total")} <strong>{formatPrice(total)}</strong>
         </div>
         {!checkingOut && (
@@ -84,8 +102,7 @@ export function CartPage() {
           items={items}
           onCancel={() => setCheckingOut(false)}
           onPlaced={(order) => {
-            setLastOrder({ number: order.number, trackingToken: order.trackingToken, email: order.customer.email,
-              total: order.total, cartTotal: order.changesIgnored ? order.total : total, changesIgnored: order.changesIgnored });
+            setLastOrder(toLastOrder(order, order.changesIgnored ? order.price.total : total));
             // The customer may have left and added products meanwhile; only the ordered lines are done.
             // After a recovered earlier attempt it's unknown which lines those were, so the customer decides.
             if (!order.changesIgnored) items.forEach((item) => removeItem(item.id));
@@ -98,6 +115,7 @@ export function CartPage() {
 }
 
 function OrderConfirmation({ order }: { order: LastOrder }) {
+  useShownOnPage(order.number);
   return (
     <div className="card order-confirmation" role="status">
       <h1>{t("Thank you for your order!")}</h1>
@@ -107,11 +125,12 @@ function OrderConfirmation({ order }: { order: LastOrder }) {
       <p>{t("Save this tracking code before closing this tab:")} <strong className="mono">{order.trackingToken}</strong></p>
       <p><Link to="/track-order">{t("Track your order")}</Link></p>
       <p>
-        {t("Total:")} <strong>{formatPrice(order.total)}</strong>
-        {order.total !== order.cartTotal && (
+        {t("Total:")} <strong>{order.total === null ? t("Waiting for a quote") : formatPrice(order.total)}</strong>
+        {order.cartTotal !== null && order.total !== order.cartTotal && (
           <span className="muted"> {t("(prices changed since the items were added to your cart: was")} {formatPrice(order.cartTotal)})</span>
         )}
       </p>
+      {!!order.handlingFee && <p className="muted">{t("Handling fee per order")}: {formatPrice(order.handlingFee)}</p>}
       <p className="muted">
         {t("We'll contact you at")} {order.email} {t("to confirm the order and arrange payment.")}
       </p>

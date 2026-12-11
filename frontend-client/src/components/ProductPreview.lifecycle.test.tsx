@@ -24,7 +24,7 @@ function preview() {
       scale={[1, 1, 1]}
       engravingText=""
       engravingFont="Arial"
-      textureDataUrl={null}
+      textureUrl={null}
     />
   );
 }
@@ -72,7 +72,7 @@ it('omits an empty optional plate set rather than requesting an invalid plate ze
   loader.load.mockReturnValue(new Promise(() => {}));
   act(() => root.render(
     <ProductPreview shape="box" meshUrl="/model.3mf" meshPlates={[]} color="#123456" scale={[1, 1, 1]}
-      engravingText="" engravingFont="Arial" textureDataUrl={null} />,
+      engravingText="" engravingFont="Arial" textureUrl={null} />,
   ));
   expect(loader.load).toHaveBeenCalledWith('/model.3mf', { plate: null, plates: undefined });
 });
@@ -84,12 +84,12 @@ it('reports texture decoding errors and clears them when the texture is removed'
     return currentImage;
   });
   const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  const render = (textureDataUrl: string | null) => (
+  const render = (textureUrl: string | null) => (
     <ProductPreview shape="box" color="#123456" scale={[1, 1, 1]}
-      engravingText="" engravingFont="Arial" textureDataUrl={textureDataUrl} />
+      engravingText="" engravingFont="Arial" textureUrl={textureUrl} />
   );
   act(() => root.render(render('data:image/png;base64,broken')));
-  act(() => currentImage.dispatchEvent(new Event('error')));
+  await act(async () => { currentImage.dispatchEvent(new Event('error')); });
   expect(container.querySelector('[role="alert"]')?.textContent).toBe('The file could not be read as an image.');
   expect(log).toHaveBeenCalled();
   act(() => root.render(render(null)));

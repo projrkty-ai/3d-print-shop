@@ -9,18 +9,25 @@ export function AdminLayout() {
   const { pathname } = useLocation();
   if (!isAdmin) return <AdminSignIn />;
 
-  const onOrders = pathname.startsWith('/admin/orders');
-  const onReports = pathname.startsWith('/admin/reports');
-  const onReviews = pathname.startsWith('/admin/reviews');
-  const onMedia = pathname.startsWith('/admin/media');
+  const section = (['orders', 'email-templates', 'print-on-demand', 'reports', 'reviews', 'media', 'pricing', 'slicer'] as const).find((name) => pathname.startsWith(`/admin/${name}`))
+    ?? (pathname.startsWith('/admin/printer') ? 'printers' : 'products');
+  const tab = (name: typeof section) => ({
+    className: section === name ? 'is-active' : '',
+    'aria-current': section === name ? ('page' as const) : undefined,
+  });
   return (
     <div className="admin-shell">
       <nav className="admin-tabs" aria-label={t("Admin sections")}>
-        <Link to="/admin" className={onOrders || onReports || onReviews || onMedia ? '' : 'is-active'} aria-current={onOrders || onReports || onReviews || onMedia ? undefined : 'page'}>{t("Products")}</Link>
-        <Link to="/admin/orders" className={onOrders ? 'is-active' : ''} aria-current={onOrders ? 'page' : undefined}>{t("Orders")}</Link>
-        <Link to="/admin/reports" className={onReports ? 'is-active' : ''} aria-current={onReports ? 'page' : undefined}>{t("Reports")}</Link>
-        <Link to="/admin/reviews" className={onReviews ? 'is-active' : ''} aria-current={onReviews ? 'page' : undefined}>{t("Reviews")}</Link>
-        <Link to="/admin/media" className={onMedia ? 'is-active' : ''} aria-current={onMedia ? 'page' : undefined}>{t("Media")}</Link>
+        <Link to="/admin" {...tab('products')}>{t("Products")}</Link>
+        <Link to="/admin/orders" {...tab('orders')}>{t("Orders")}</Link>
+        <Link to="/admin/email-templates" {...tab('email-templates')}>{t("Email templates")}</Link>
+        <Link to="/admin/print-on-demand" {...tab('print-on-demand')}>{t("Print on Demand")}</Link>
+        <Link to="/admin/reports" {...tab('reports')}>{t("Reports")}</Link>
+        <Link to="/admin/reviews" {...tab('reviews')}>{t("Reviews")}</Link>
+        <Link to="/admin/media" {...tab('media')}>{t("Media")}</Link>
+        <Link to="/admin/pricing" {...tab('pricing')}>{t("Pricing")}</Link>
+        <Link to="/admin/slicer" {...tab('slicer')}>{t("Slicer test")}</Link>
+        <Link to="/admin/printers" {...tab('printers')}>{t("Printers")}</Link>
         <button type="button" className="btn btn--small btn--ghost admin-tabs__signout" onClick={signOut}>{t("Sign out")}</button>
       </nav>
       <Outlet />

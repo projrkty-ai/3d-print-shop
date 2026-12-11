@@ -23,6 +23,8 @@ export const polishText = {
   'Private evidence image is missing.': 'Brakuje prywatnego zdjęcia.',
   'Private evidence image checksum mismatch.': 'Suma kontrolna prywatnego zdjęcia jest niezgodna.',
   'Historical order has no pinned model revision; a reproducible package is unavailable.': 'Starsze zamówienie nie ma zapisanej wersji modelu, więc pakiet produkcyjny jest niedostępny.',
+  'Manufacturing packages are available for catalog products only.': 'Pakiety produkcyjne są dostępne tylko dla produktów z katalogu.',
+  'Conflicting order revisions.': 'Podano sprzeczne wersje zamówienia.',
   'Pinned asset checksum mismatch.': 'Suma kontrolna zapisanego pliku jest niezgodna.',
   'Choose an approved template.': 'Wybierz zatwierdzony szablon.',
   'Invalid template configuration.': 'Nieprawidłowa konfiguracja szablonu.',

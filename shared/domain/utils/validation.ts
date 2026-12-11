@@ -1,14 +1,20 @@
-import { ENGRAVING_ALLOWED, MAX_ENGRAVING_LINES, PRINT_MAX_MM, PRINT_MIN_MM } from '../config';
+import {
+  ENGRAVING_ALLOWED, EXTRUDED_TEXT_ALLOWED, EXTRUDED_TEXT_MAX_LENGTH, EXTRUDED_TEXT_MAX_LINES,
+  MAX_ENGRAVING_LINES, PRINT_MAX_MM, PRINT_MIN_MM,
+} from '../config';
 import type { Customization, DecorationLayout, Dimensions, EngravingLimits, Product } from '../types';
 import { engravingCharCount, engravingLines } from './engraving';
 import { AXES, type Axis } from './sizing';
-import { customizationSurfaces } from './customization';
+import { allowsCustomTexture, customizationSurfaces, extrudedTextChoice, textureOption } from './customization';
+import { decorationLayoutFor } from './decorationLayout';
 import { startingPrice } from './pricing';
 import { productFeatureErrors, type ProductFeatureMessage } from './productFeatures';
 
 export interface ValidationLabels {
   axisLabels: Record<Axis, string>;
   decorationLayoutErrors: (layout: DecorationLayout | undefined) => string[];
+  scalingErrors: (product: Product) => string[];
+  slicingErrors: (product: Product) => string[];
   productFeatureError: (message: ProductFeatureMessage) => string;
   modelDimensionError: (label: string, min: number, max: number) => string;
   modelVolumeError: (volume: number, box: number) => string;
@@ -39,6 +45,16 @@ export interface ValidationLabels {
   texturePrice: string;
   singleLine: string;
   engravingCharacters: string;
+  textureName: (index: number) => string;
+  textureImage: (name: string) => string;
+  textureIds: string;
+  textureSource: string;
+  textureUnavailable: string;
+  customTextureUnavailable: string;
+  extrudedDefault: string;
+  extrudedLines: (max: number) => string;
+  extrudedLength: (max: number) => string;
+  extrudedCharacters: string;
 }
 
 /**
@@ -61,12 +77,45 @@ export function createValidation(labels: ValidationLabels) {
     });
   }
 
+  /** Problems with the effective 3D lettering of each surface (the customer's text, or the unchanged suggestion). */
+  function customizationExtrudedTextErrors(product: Product, customization: Customization) {
+    return customizationSurfaces(product, customization).flatMap(({ plate, choices }) => {
+      const choice = extrudedTextChoice(decorationLayoutFor(product, plate), choices);
+      const message = choice && validateExtrudedText(choice.text);
+      return message ? [{ plateId: plate?.id ?? null, message: plate ? `${plate.name}: ${message}` : message }] : [];
+    });
+  }
+
+  /**
+   * Texture choices the product no longer accepts, e.g. a shop texture the admin removed after the
+   * customer added the item to the cart. Reported instead of silently printing without the texture.
+   * Expects the customization as sent, before `normalizeCustomization` repairs it.
+   */
+  function customizationTextureErrors(product: Product, customization: Customization) {
+    return customizationSurfaces(product, customization).flatMap(({ plate, choices }) => {
+      // As sent, a plate may be missing; it then gets the default appearance, without a texture.
+      const message = choices?.textureId && !textureOption(product, choices.textureId)
+        ? labels.textureUnavailable
+        : !choices?.textureId && choices?.textureDataUrl && !allowsCustomTexture(product)
+          ? labels.customTextureUnavailable
+          : null;
+      return message ? [{ plateId: plate?.id ?? null, message: plate ? `${plate.name}: ${message}` : message }] : [];
+    });
+  }
+
+  function layoutErrors(layout: DecorationLayout | undefined): string[] {
+    const errors = [...labels.decorationLayoutErrors(layout)];
+    const message = layout?.extrudedText && validateExtrudedText(layout.extrudedText.defaultText);
+    if (message) errors.push(`${labels.extrudedDefault} ${message}`);
+    return errors;
+  }
+
   /** Returns a list of human-readable problems; empty when the product can be saved. */
   function validateProduct(product: Product): string[] {
     const errors: string[] = productFeatureErrors(product, labels.productFeatureError);
-    errors.push(...labels.decorationLayoutErrors(product.decorationLayout));
+    errors.push(...layoutErrors(product.decorationLayout));
     product.mesh?.plates.forEach((plate) => {
-      errors.push(...labels.decorationLayoutErrors(plate.decorationLayout).map((message) => `${plate.name}: ${message}`));
+      errors.push(...layoutErrors(plate.decorationLayout).map((message) => `${plate.name}: ${message}`));
     });
 
     if (!product.name.trim()) errors.push(labels.nameRequired);
@@ -174,8 +223,28 @@ export function createValidation(labels: ValidationLabels) {
     if (product.texture.enabled && !isNonNegative(product.texture.price)) {
       errors.push(labels.texturePrice);
     }
+    const textureOptions = product.texture.options ?? [];
+    textureOptions.forEach((option, i) => {
+      if (!option.name.trim()) errors.push(labels.textureName(i + 1));
+      if (!option.url.trim()) errors.push(labels.textureImage(option.name.trim() || `#${i + 1}`));
+    });
+    if (new Set(textureOptions.map((option) => option.id)).size !== textureOptions.length) errors.push(labels.textureIds);
+    if (product.texture.enabled && product.texture.allowCustom === false && textureOptions.length === 0) {
+      errors.push(labels.textureSource);
+    }
+
+    errors.push(...labels.scalingErrors(product), ...labels.slicingErrors(product));
 
     return errors;
+  }
+
+  /** Returns an error message for 3D lettering text, or null if it is acceptable. */
+  function validateExtrudedText(text: string): string | null {
+    const lines = engravingLines(text);
+    if (lines.length > EXTRUDED_TEXT_MAX_LINES) return labels.extrudedLines(EXTRUDED_TEXT_MAX_LINES);
+    if (engravingCharCount(lines.join('\n')) > EXTRUDED_TEXT_MAX_LENGTH) return labels.extrudedLength(EXTRUDED_TEXT_MAX_LENGTH);
+    if (!lines.every((line) => EXTRUDED_TEXT_ALLOWED.test(line))) return labels.extrudedCharacters;
+    return null;
   }
 
   /** Returns an error message for engraving text, or null if it is acceptable. */
@@ -195,5 +264,8 @@ export function createValidation(labels: ValidationLabels) {
     return null;
   }
 
-  return { customizationEngravingErrors, validateProduct, validateEngraving };
+  return {
+    customizationEngravingErrors, customizationExtrudedTextErrors, customizationTextureErrors,
+    validateProduct, validateEngraving, validateExtrudedText,
+  };
 }

@@ -3,7 +3,9 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import type { CartItem } from '../types';
+import { api } from '../api/client';
 import { CartProvider, useCart } from './CartContext';
+import { ProductsProvider } from './ProductsContext';
 import { isProductDraft, useProductDraft } from './useProductDraft';
 import { HISTORY_LIMIT, useConfigurationHistory } from './useConfigurationHistory';
 import { createSeedProducts } from '../data/seedProducts';
@@ -15,6 +17,7 @@ let container: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   localStorage.clear();
+  vi.spyOn(api, 'listProducts').mockReturnValue(new Promise(() => {}));
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
 });
 afterEach(() => {
@@ -23,7 +26,7 @@ afterEach(() => {
 it('replaces exactly one line preserving ID and timestamp and atomically adds bounded batches', () => {
   let cart: ReturnType<typeof useCart>;
   function Consumer() { cart = useCart(); return null; }
-  act(() => root.render(<CartProvider><Consumer /></CartProvider>));
+  act(() => root.render(<ProductsProvider><CartProvider><Consumer /></CartProvider></ProductsProvider>));
   const product = createSeedProducts()[0], customization = defaultCustomization(product);
   const item: Omit<CartItem, 'id' | 'addedAt'> = {
     productId: product.id, productName: product.name, customization, ...summarizeConfiguration(product, customization), quantity: 4, unitPrice: 10,
@@ -46,7 +49,7 @@ it('replaces exactly one line preserving ID and timestamp and atomically adds bo
 it('adopts cart changes from another tab without answering them, then keeps saving its own', () => {
   let cart: ReturnType<typeof useCart>;
   function Consumer() { cart = useCart(); return null; }
-  act(() => root.render(<CartProvider><Consumer /></CartProvider>));
+  act(() => root.render(<ProductsProvider><CartProvider><Consumer /></CartProvider></ProductsProvider>));
   const product = createSeedProducts()[0], customization = defaultCustomization(product);
   const item = { productId: product.id, productName: product.name, customization, ...summarizeConfiguration(product, customization), quantity: 4, unitPrice: 10 };
   const other = JSON.stringify([{ ...item, id: 'other-tab', addedAt: '2026-01-01' }]);
@@ -65,6 +68,18 @@ it('adopts cart changes from another tab without answering them, then keeps savi
   write.mockRestore();
   notify(null);
   expect(cart!.items).toEqual([]);
+});
+
+it('restores drafts an older storefront saved without choices per plate', () => {
+  const product = createSeedProducts()[0];
+  const { plates: _plates, ...customization } = { ...defaultCustomization(product), colorId: product.colors[1].id };
+  localStorage.setItem(`printforge.productDraft:${product.id}`, JSON.stringify({ version: 1, customization, quantity: 3 }));
+  let draft!: ReturnType<typeof useProductDraft>;
+  function Consumer() { draft = useProductDraft(product); return null; }
+  act(() => root.render(<Consumer />));
+  expect(draft.quantity).toBe(3);
+  expect(draft.draft).toEqual({ ...customization, plates: {} });
+  expect(draft.repairs).toEqual([]);
 });
 
 it('keeps a draft restorable while its compartment count is cleared', () => {

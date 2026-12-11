@@ -1,4 +1,4 @@
-import type { Product } from '../types';
+import type { DecorationLayout, PlateSlicing, PrintMeasurements, PrintVariant, Product, ScaledMeasurements } from '../types';
 
 export const RECOVERY_PREFIX = 'printforge.productDraft.';
 const VERSION = 1;
@@ -34,6 +34,42 @@ function stringArray(value: unknown): boolean {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
 
+function optional(value: unknown, valid: (value: unknown) => boolean): boolean {
+  return value === undefined || valid(value);
+}
+
+const listOf = (valid: (item: unknown) => boolean) => (value: unknown) => Array.isArray(value) && value.every(valid);
+
+function validLayout(value: unknown): boolean {
+  return optional(value, (layout) => !!layout && typeof layout === 'object' && optional((layout as DecorationLayout).extrudedText, (lettering) =>
+    hasFields(lettering, {
+      x: 'number', y: 'number', z: 'number', rotationDeg: 'number', tiltDeg: 'number', sizeMm: 'number', depthMm: 'number', lineSpacing: 'number',
+      horizontalAlign: 'string', verticalAlign: 'string', defaultText: 'string',
+    })));
+}
+
+function validMeasurements(value: unknown): boolean {
+  return hasFields(value, { printMinutes: 'number' }) &&
+    listOf((line) => hasFields(line, { material: 'string', grams: 'number' }))((value as PrintMeasurements).filaments);
+}
+
+function validVariant(value: unknown): boolean {
+  if (!hasFields(value, { id: 'string', label: 'string', nozzleMm: 'number', layerHeightMm: 'number', material: 'string', enabled: 'boolean' })) return false;
+  const variant = value as PrintVariant;
+  return hasFields(variant.presets, { printer: 'string', process: 'string', filament: 'string' }) &&
+    validMeasurements(variant.measurements) && optional(variant.sliced, validMeasurements) &&
+    optional(variant.scaled, listOf((point) => hasFields(point, { scale: 'number' }) &&
+      validMeasurements((point as ScaledMeasurements).measurements) && optional((point as ScaledMeasurements).sliced, validMeasurements)));
+}
+
+function validSlicing(value: unknown): boolean {
+  if (!hasFields(value, { support: 'boolean' })) return false;
+  const { plateId, defaultVariantId, matrix, overrides, variants } = value as PlateSlicing;
+  return (plateId === null || typeof plateId === 'number') && (defaultVariantId === null || typeof defaultVariantId === 'string') &&
+    !!matrix && [matrix.printers, matrix.processes, matrix.filaments].every(stringArray) &&
+    !!overrides && Object.values(overrides).every((option) => typeof option === 'string') && listOf(validVariant)(variants);
+}
+
 function isProduct(value: unknown, id: string): value is Product {
   if (!value || typeof value !== 'object') return false;
   const product = value as Product;
@@ -50,6 +86,11 @@ function isProduct(value: unknown, id: string): value is Product {
     numbers(product.engraving, ['maxLength', 'maxLines', 'price', 'colorPrice']) &&
     typeof product.engraving.enabled === 'boolean' && typeof product.engraving.colorChoice === 'boolean' &&
     !!product.texture && typeof product.texture.enabled === 'boolean' && numbers(product.texture, ['price']) &&
+    optional(product.texture.allowCustom, (allow) => typeof allow === 'boolean') &&
+    optional(product.texture.options, listOf((option) => hasFields(option, { id: 'string', name: 'string', url: 'string' }))) &&
+    validLayout(product.decorationLayout) &&
+    optional(product.scaling, (scaling) => hasFields(scaling, { enabled: 'boolean', minScale: 'number', maxScale: 'number' })) &&
+    optional(product.slicing, listOf(validSlicing)) &&
     Array.isArray(product.colors) && product.colors.every((color) => color && typeof color.id === 'string' &&
       typeof color.name === 'string' && typeof color.hex === 'string' && typeof color.priceDelta === 'number') &&
     validRegion(product.engravingRegion) &&
@@ -71,7 +112,7 @@ function isProduct(value: unknown, id: string): value is Product {
     (product.mesh === null || (!!product.mesh && Array.isArray(product.mesh.plates) && Array.isArray(product.mesh.parts) &&
       product.mesh.parts.every(validPart) && product.mesh.plates.every((plate) => plate &&
         typeof plate.id === 'number' && typeof plate.name === 'string' && Array.isArray(plate.parts) &&
-        plate.parts.every(validPart) && validRegion(plate.engravingRegion)) &&
+        plate.parts.every(validPart) && validLayout(plate.decorationLayout) && validRegion(plate.engravingRegion)) &&
       Array.isArray(product.mesh.selectedPlates) && typeof product.mesh.url === 'string'));
 }
 
@@ -98,6 +139,8 @@ export function makeRecovery(base: Product, draft: Product, reselectModel: strin
   if (local.mesh?.url.startsWith('blob:')) {
     reselectModel = local.mesh.fileName;
     local.mesh = null;
+    // Print variants belong to that file; it is sliced again once selected.
+    local.slicing = undefined;
   }
   // Strip other transient object URLs, including rich-description/media URLs.
   const sanitized = parse(serialize(local).replace(/blob:[^\s"'<>\\]+/g, '')) as Product;
@@ -139,7 +182,8 @@ export function clearProductRecoveries(storage: Storage = sessionStorage): void 
 
 export function productDifferences(base: Product, local: Product, server: Product) {
   return (Object.keys({ ...base, ...local, ...server }) as (keyof Product)[])
-    .filter((key) => !['id', 'revision', 'updatedAt', 'createdAt'].includes(key))
+    // The shop's rates are derived by the server, not edited here.
+    .filter((key) => !['id', 'revision', 'updatedAt', 'createdAt', 'catalogPricing'].includes(key))
     .filter((key) => JSON.stringify(base[key]) !== JSON.stringify(local[key]) ||
       JSON.stringify(base[key]) !== JSON.stringify(server[key]))
     .map((field) => ({ field, base: base[field], local: local[field], server: server[field] }));

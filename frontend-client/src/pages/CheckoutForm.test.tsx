@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { api } from '../api/client';
 import { CheckoutForm } from './CheckoutForm';
 import { ApiError } from '../api/client';
-import type { CartItem, PricingPreview } from '../types';
+import type { CartItem, CatalogModel, OrderItem, PricingPreview } from '../types';
 
 it('locks customer fields while placing an order and unlocks them on failure', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -33,9 +33,10 @@ it('reviews changed server prices before creating any order and requires a fresh
     engravingText: '', engravingFont: 'Arial', engravingColorId: null, textureDataUrl: null, plates: {} };
   const item: CartItem = { id: 'line', productId: 'p', productName: 'Product', customization, sizeLabel: '100 mm',
     colorName: 'White', colorHex: '#ffffff', unitPrice: 10, quantity: 2, addedAt: '2026-11-28' };
-  const line = { ...item, id: undefined, addedAt: undefined, unitPrice: 12, priceLines: [], lineTotal: 24 };
-  const first: PricingPreview = { digest: 'a'.repeat(64), items: [line], total: 24, currency: 'USD' };
-  const next: PricingPreview = { ...first, digest: 'b'.repeat(64), items: [{ ...line, unitPrice: 15, lineTotal: 30 }], total: 30 };
+  const { id: _id, addedAt: _addedAt, unitPrice: _unitPrice, quantity, ...configured } = item;
+  const line: OrderItem<CatalogModel> = { model: { source: 'catalog', ...configured, priceLines: [] }, quantity, unitPrice: 12, lineTotal: 24 };
+  const first: PricingPreview = { digest: 'a'.repeat(64), items: [line], handlingFee: 5, total: 29, currency: 'USD' };
+  const next: PricingPreview = { ...first, digest: 'b'.repeat(64), items: [{ ...line, unitPrice: 15, lineTotal: 30 }], handlingFee: 6, total: 36 };
   const preview = vi.spyOn(api, 'previewOrder').mockResolvedValueOnce(first).mockResolvedValueOnce(next);
   const create = vi.spyOn(api, 'createOrder').mockRejectedValueOnce(new ApiError(409, 'Price changed again.'));
   const container = document.createElement('div');
@@ -47,11 +48,14 @@ it('reviews changed server prices before creating any order and requires a fresh
     await act(async () => { submit(); });
     expect(create).not.toHaveBeenCalled();
     expect(container.textContent).toContain('Price changed:');
+    expect(container.textContent).toContain('Handling fee per order: $5.00');
+    expect(container.textContent).toContain('Total: $29.00');
     await act(async () => { submit(); });
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ pricingDigest: first.digest }));
     expect(placed).not.toHaveBeenCalled();
     expect(preview).toHaveBeenCalledTimes(2);
-    expect(container.textContent).toContain('30');
+    expect(container.textContent).toContain('Handling fee per order: $6.00');
+    expect(container.textContent).toContain('Total: $36.00');
     expect(container.textContent).toContain('Confirm and place order');
   } finally {
     await act(async () => mounted.unmount());

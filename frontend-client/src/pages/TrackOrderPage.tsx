@@ -11,11 +11,16 @@ import { isTrackingUrl } from '../../../shared/domain/utils/trackingUrl';
 import type { GuestActionInput } from '../../../shared/domain/orderWorkflow';
 
 const statusLabels: Record<OrderStatus, () => string> = {
-  pending: () => t('Pending'),
+  received: () => t('Received'),
+  quoted: () => t('Quote sent'),
+  accepted: () => t('Accepted'),
   paid: () => t('Paid'),
+  queued: () => t('Waiting to be printed'),
   printing: () => t('Printing'),
+  done: () => t('Printed'),
   shipped: () => t('Shipped'),
   delivered: () => t('Delivered'),
+  rejected: () => t('Rejected'),
   cancelled: () => t('Cancelled'),
 };
 
@@ -125,8 +130,11 @@ export function TrackOrderPage() {
           {order.trackingUrl && isTrackingUrl(order.trackingUrl) && (
             <p><a href={order.trackingUrl} target="_blank" rel="noopener noreferrer">{t('Track shipment')}</a></p>
           )}
-          <ul>{order.items.map((item, index) => <li key={index}>{item.quantity} × {item.productName}: {formatPrice(item.lineTotal)}</li>)}</ul>
-          <p>{t('Total')}: {formatPrice(order.total)}</p>
+          <ul>{order.items.map((item, index) => <li key={index}>{item.quantity} × {item.productName}{item.lineTotal !== null && `: ${formatPrice(item.lineTotal)}`}</li>)}</ul>
+          {!!order.handlingFee && <p>{t('Handling fee per order')}: {formatPrice(order.handlingFee)}</p>}
+          <p>{t('Total')}: {order.total !== null ? formatPrice(order.total)
+            : order.status === 'rejected' || order.status === 'cancelled' ? t('No price was set') : t('Waiting for a quote')}</p>
+          {order.total === null && order.status === 'received' && <p>{t('We are reviewing your models and will email you a price before anything is printed.')}</p>}
           <p className="muted">{t('Payment is arranged separately and is not tracked online.')}</p>
           {proof && <section>
             <h3>{t('Review personalization proof — version {value0}', { value0: proof.version })}</h3>
@@ -167,9 +175,11 @@ export function TrackOrderPage() {
             })} — {d.comment}</li>)}</ul>
           </section>}
           {workflowMessage && <p role="status">{workflowMessage}</p>}
-          <p className="muted">{t('Reorders use current prices. Check the cart before placing a new order.')}</p>
-          <button type="button" className="btn btn--ghost" disabled={busy || load.status !== 'ready'} onClick={() => void reorder()}>{t('Add order to cart')}</button>
-          {reordered && <p role="status">{t('Items added to cart.')} <Link to="/cart">{t('View cart →')}</Link></p>}
+          {order.source === 'catalog' && <>
+            <p className="muted">{t('Reorders use current prices. Check the cart before placing a new order.')}</p>
+            <button type="button" className="btn btn--ghost" disabled={busy || load.status !== 'ready'} onClick={() => void reorder()}>{t('Add order to cart')}</button>
+            {reordered && <p role="status">{t('Items added to cart.')} <Link to="/cart">{t('View cart →')}</Link></p>}
+          </>}
         </section>
       )}
     </div>

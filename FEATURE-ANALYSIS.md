@@ -3,7 +3,7 @@
 ## Current feature set
 
 PrintForge is a made-to-order 3D-printing storefront split into a customer SPA,
-administrator SPA, Express/MongoDB API, and shared domain/frontend code.
+administrator SPA, Express API (SQLite locally, MongoDB in production), and shared domain/frontend code.
 
 ### Customer storefront
 
@@ -42,7 +42,7 @@ administrator SPA, Express/MongoDB API, and shared domain/frontend code.
 
 - Public product and asset APIs plus authenticated product, order, model, and media
   operations.
-- MongoDB/GridFS persistence with reference-aware model cleanup.
+- MongoDB/GridFS or SQLite persistence with reference-aware model cleanup.
 - Server-authoritative normalization, validation, pricing, and immutable order snapshots.
 - CORS origin allowlisting, upload limits, file-signature checks, HTML sanitization, and
   localized validation errors.

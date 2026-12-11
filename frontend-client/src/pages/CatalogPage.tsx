@@ -4,9 +4,9 @@ import { Link } from 'react-router';
 import { LoadState } from '../components/LoadState';
 import { ProductThumbnail } from '../components/ProductThumbnail';
 import { useProducts } from '../store/ProductsContext';
-import { formatPrice, startingPrice } from '../utils/pricing';
+import { defaultPrice, formatPrice } from '../utils/pricing';
 import { api } from '../api/client';
-import type { ProductRating } from '../types';
+import type { Product, ProductRating } from '../types';
 
 export function CatalogPage() {
   const { products, load, reload } = useProducts();
@@ -37,23 +37,26 @@ export function CatalogPage() {
   }, [products, load.status]);
   const ratingsByProduct = useMemo(() => new Map(ratings.map((rating) => [rating.productId, rating])), [ratings]);
   const categories = useMemo(() => [...new Set(products.map((p) => p.category))].sort(), [products]);
+  /** As shown on the cards, so filters and sorting match what customers see. */
+  const prices = useMemo(() => new Map(products.map((p) => [p.id, defaultPrice(p)])), [products]);
   const visible = useMemo(() => {
+    const price = (p: Product) => prices.get(p.id) ?? 0;
     const query = search.trim().toLowerCase();
     const filtered = products.filter((p) => p.published
       && (!query || p.name.toLowerCase().includes(query) || p.category.toLowerCase().includes(query))
       && (!category || p.category === category)
-      && (!minPrice || startingPrice(p) >= Number(minPrice))
-      && (!maxPrice || startingPrice(p) <= Number(maxPrice))
+      && (!minPrice || price(p) >= Number(minPrice))
+      && (!maxPrice || price(p) <= Number(maxPrice))
       && (!capability || (capability === 'engraving' ? p.engraving.enabled : p.texture.enabled)));
-    return [...filtered].sort((a, b) => sort === 'price-asc' ? startingPrice(a) - startingPrice(b)
-      : sort === 'price-desc' ? startingPrice(b) - startingPrice(a)
+    return [...filtered].sort((a, b) => sort === 'price-asc' ? price(a) - price(b)
+      : sort === 'price-desc' ? price(b) - price(a)
       : sort === 'name' ? a.name.localeCompare(b.name) : 0);
-  }, [products, search, category, minPrice, maxPrice, capability, sort]);
+  }, [products, prices, search, category, minPrice, maxPrice, capability, sort]);
 
   return (
     <div>
       <section className="hero">
-        <h1>{t("Made-to-order 3D prints")}</h1>
+        <h1>{t("Our design 3D prints")}</h1>
         <p>{t("Pick a design, choose its size and color, add your own engraving or picture texture — we print it just for you.")}</p>
         <Link to="/compare" className="btn btn--ghost">{t('Compare products')}</Link>
       </section>
@@ -108,7 +111,7 @@ export function CatalogPage() {
                   ))}
                 </div>
                 <div className="product-card__footer">
-                  <span>{t("from")} {formatPrice(startingPrice(product))}</span>
+                  <span title={t("Price at the original size")}>{formatPrice(prices.get(product.id) ?? 0)}</span>
                   <span className="product-card__tags">
                     {product.engraving.enabled && <em>{t("Engravable")}</em>}
                     {product.texture.enabled && <em>{t("Texture")}</em>}

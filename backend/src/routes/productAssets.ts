@@ -1,10 +1,9 @@
 import { tText } from '../i18n';
 import { Router } from 'express';
-import { readFile } from 'node:fs/promises';
+import { readFile as readLocalFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { Collections } from '../db';
-import { modelFileId, withoutMongoId } from '../db';
+import { modelFileId, readFile, type Storage } from '../storage';
 import { HttpError, notFound } from '../http';
 import { defaultCustomization } from '../domain/utils/customization';
 import { organizerTriangles, templateStl } from '../templateGeometry';
@@ -19,12 +18,12 @@ const options = z.object({
   compartments: z.coerce.number().int().min(1).max(20).optional(),
 });
 
-export function productAssetsRouter(db: Collections) {
+export function productAssetsRouter(db: Storage) {
   const router = Router();
   router.get('/:id/:format', async (req, res) => {
     if (req.params.format !== 'model.stl' && req.params.format !== 'model.glb') throw notFound('Endpoint');
-    const product = await db.products.findOne({ id: req.params.id, published: true }, withoutMongoId);
-    if (!product) throw notFound('Product');
+    const product = await db.products.get(req.params.id);
+    if (!product?.published) throw notFound('Product');
     const input = options.parse(req.query);
     const dimensions = { widthMm: input.widthMm, depthMm: input.depthMm, heightMm: input.heightMm };
     if (!uniformDimensions(product.model, dimensions)) throw new HttpError(400, tText('Use proportional dimensions for the physical model.'));
@@ -46,12 +45,11 @@ export function productAssetsRouter(db: Collections) {
       const id = modelFileId(product.mesh.url);
       let data: Buffer;
       if (id) {
-        if (!await db.modelFiles.find({ _id: id }).next()) throw notFound('Model file');
-        const chunks: Buffer[] = [];
-        for await (const chunk of db.modelFiles.openDownloadStream(id)) chunks.push(Buffer.from(chunk));
-        data = Buffer.concat(chunks);
+        const stored = await readFile(db.modelFiles, id);
+        if (!stored) throw notFound('Model file');
+        data = stored;
       } else if (/^\/models\/[a-z0-9_-]+\.stl$/i.test(product.mesh.url)) {
-        data = await readFile(fileURLToPath(new URL(`../../public${product.mesh.url}`, import.meta.url))).catch((error: unknown) => {
+        data = await readLocalFile(fileURLToPath(new URL(`../../public${product.mesh.url}`, import.meta.url))).catch((error: unknown) => {
           if (error instanceof Error && 'code' in error && error.code === 'ENOENT') throw notFound('Model file');
           throw error;
         });

@@ -12,7 +12,7 @@ it('accepts tenth-millimeter dimensions and associates each picker with its own 
   const props = {
     model,
     value: { widthMm: 10.5, depthMm: 10.5, heightMm: 10.5 },
-    error: null, onChange: vi.fn(), priceLabel: () => '$1',
+    error: null, range: { min: 0.5, max: 2 }, onChange: vi.fn(), priceLabel: () => '$1',
   };
   try {
     act(() => root.render(<><DimensionsInput {...props} /><DimensionsInput {...props} /></>));

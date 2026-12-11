@@ -1,28 +1,84 @@
-import type { ColorOption, Customization, Dimensions, PriceLine, Product, SurfaceCustomization } from '../types';
-import { minUniformScale, scaleDimensions, scaledVolumeCm3 } from './sizing';
+import { PRINT_MATERIALS } from '../types';
+import type {
+  CatalogPricing, ColorOption, Customization, Dimensions, PriceLine, PricingSettings, PrintMaterial, Product, SurfaceCustomization,
+} from '../types';
+import { scaleDimensions, scaledVolumeCm3 } from './sizing';
+import { printScale, scaleRange } from './scaling';
 import { includedProductPlates, plateParts } from './meshPlates';
-import { customizationSurfaces } from './customization';
+import { customizationSurfaces, defaultCustomization, textureOption } from './customization';
+import { chosenVariant, offeredVariants, surfaceSlicing, usesVariantPricing, variantPriceAt } from './printVariants';
 import { templateVolumeCm3 } from './productFeatures';
 
 export const roundCents = (value: number) => Math.round(value * 100) / 100;
 
+/** Used until the admin saves the shop's own rates. */
+export const DEFAULT_PRICING: PricingSettings = {
+  hourlyRate: 2,
+  handlingFee: 5,
+  filamentPricePerKg: { PLA: 25, PETG: 28, ABS: 26, ASA: 32, TPU: 40, resin: 60 },
+  updatedAt: null,
+};
+
+/** Estimates: 1.3 g/cm³ density, 30% printed volume, 20 g/hour throughput. */
+export function catalogPricing(settings: PricingSettings): CatalogPricing {
+  const gramsPerCm3 = 1.3 * 0.3;
+  return {
+    ratesPerCm3: Object.fromEntries(PRINT_MATERIALS.map((material) => [
+      material, gramsPerCm3 / 20 * settings.hourlyRate + gramsPerCm3 / 1000 * settings.filamentPricePerKg[material],
+    ])) as CatalogPricing['ratesPerCm3'],
+    handlingFee: settings.handlingFee,
+    updatedAt: settings.updatedAt,
+    hourlyRate: settings.hourlyRate,
+    filamentPricePerKg: { ...settings.filamentPricePerKg },
+  };
+}
+
+/** Catalog rates as customers receive them: without the shop's hourly and per-kilogram rates. */
+export function publicCatalogPricing({ hourlyRate: _hourly, filamentPricePerKg: _perKg, ...pricing }: CatalogPricing): CatalogPricing {
+  return pricing;
+}
+
+/** Free-text names like "PLA+ (multi-color)" map to standard materials; unknown names use PLA. */
+export function catalogMaterial(name: string): PrintMaterial {
+  return PRINT_MATERIALS.find((material) => new RegExp(`\\b${material}\\b`, 'i').test(name)) ?? 'PLA';
+}
+
 /**
- * Material rate: the part of the original-size price not covered by the fixed fee,
- * spread over the base model's volume. This keeps the original size at exactly the base price.
+ * Current catalog rate, or the legacy base price minus fixed fee divided by original volume.
  */
 export function pricePerCm3(product: Product): number {
+  if (product.catalogPricing) return product.catalogPricing.ratesPerCm3[catalogMaterial(product.material)];
   return (product.basePrice - product.fixedFee) / product.model.volumeCm3;
 }
 
 export interface SizePrice {
   volumeCm3: number;
-  /** Fixed fee + material, rounded to cents. */
+  /** Rounded print price, excluding order handling for dynamic catalog products. */
   amount: number;
+  /** Sliced pricing: the print variant of every priced plate (or of the model) and its price at this size. */
+  variants?: { plate: string | null; label: string; price: number }[];
+  /** Uniform scale of the print (1 = original size). */
+  scale?: number;
 }
 
-/** Price of the bare print at the given size: fixed fee + material volume × rate. */
-export function sizePrice(product: Product, dims: Dimensions): SizePrice {
+/**
+ * Bare print at the selected volume; only legacy products include a per-print fixed fee.
+ * Products with sliced print variants cost the chosen variants' prices at the print's scale,
+ * interpolated between the scales they were sliced at (the default variants when no
+ * customization is given).
+ */
+export function sizePrice(product: Product, dims: Dimensions, customization?: Customization): SizePrice {
   const volumeCm3 = scaledVolumeCm3(product.model, dims);
+  if (usesVariantPricing(product)) {
+    const scale = printScale(product, dims);
+    const variants = customizationSurfaces(product, customization ?? defaultCustomization(product)).map(({ plate, choices }) => {
+      const variant = chosenVariant(product, plate, choices);
+      const price = variant ? variantPriceAt(product, plate?.id ?? null, variant, scale) ?? 0 : 0;
+      return { plate: plate?.name ?? null, label: variant?.label ?? '', price: roundCents(price) };
+    });
+    return { volumeCm3, amount: roundCents(variants.reduce((sum, variant) => sum + variant.price, 0)), variants, scale };
+  }
+  if (product.catalogPricing) return { volumeCm3, amount: roundCents(volumeCm3 * pricePerCm3(product)) };
   // Same as volume × pricePerCm3, but dividing last keeps exact cases (e.g. 50% → $8.375) exact.
   const material = ((product.basePrice - product.fixedFee) * volumeCm3) / product.model.volumeCm3;
   return { volumeCm3, amount: roundCents(product.fixedFee + material) };
@@ -35,10 +91,21 @@ export function engravingColor(product: Product, customization: SurfaceCustomiza
   return product.colors.find((c) => c.id === customization.engravingColorId) ?? null;
 }
 
-/** Lowest price a customer can pay for the product (smallest size, cheapest color choice). */
+/** Price of the bare print with the cheapest offered variants (or by volume) at this size. */
+function cheapestPrint(product: Product, dims: Dimensions): number {
+  if (!usesVariantPricing(product)) return sizePrice(product, dims).amount;
+  const scale = printScale(product, dims);
+  return customizationSurfaces(product, defaultCustomization(product)).reduce((sum, { plate }) => {
+    const prices = offeredVariants(surfaceSlicing(product, plate))
+      .map((variant) => roundCents(variantPriceAt(product, plate?.id ?? null, variant, scale) ?? 0));
+    return sum + Math.min(...prices);
+  }, 0);
+}
+
+/** Lowest price a customer can pay for the product (smallest size, cheapest variants and colors). */
 export function startingPrice(product: Product): number {
-  const scale = Math.max(minUniformScale(product.model), product.template ? 0.8 / product.template.wallMm : 0);
-  const smallest = sizePrice(product, scaleDimensions(product.model, scale));
+  const scale = Math.max(scaleRange(product).min, product.template ? 0.8 / product.template.wallMm : 0);
+  const smallest = cheapestPrint(product, scaleDimensions(product.model, scale));
   const deltas = product.colors.map((c) => c.priceDelta);
   const plates = includedProductPlates(product);
   const partCounts = plates.length > 0
@@ -56,7 +123,7 @@ export function startingPrice(product: Product): number {
     cheapest = Math.min(cheapest,
       filamentPrice(bodySlots + partCounts.length) + product.engraving.price + product.engraving.colorPrice);
   }
-  return roundCents(smallest.amount + cheapest);
+  return roundCents(smallest + cheapest);
 }
 
 export interface PriceBreakdown {
@@ -74,16 +141,20 @@ export interface PriceLabels {
   engraving: string;
   coloredEngraving: string;
   pictureTexture: string;
+  /** Names a customer's own picture next to shop textures in the price note. */
+  customPicture: string;
 }
 
 export function calculatePrice(product: Product, customization: Customization, labels: PriceLabels): PriceBreakdown {
-  const print = sizePrice(product, customization.dimensions);
+  const print = sizePrice(product, customization.dimensions, customization);
   if (product.template && customization.template) {
     const baseline = templateVolumeCm3(product, product.template.minCompartments);
     const ratio = templateVolumeCm3(product, customization.template.compartments) / baseline;
     print.volumeCm3 *= ratio;
-    print.amount = roundCents(product.fixedFee + (product.basePrice - product.fixedFee)
-      * scaledVolumeCm3(product.model, customization.dimensions) / product.model.volumeCm3 * ratio);
+    print.amount = product.catalogPricing
+      ? roundCents(print.volumeCm3 * pricePerCm3(product))
+      : roundCents(product.fixedFee + (product.basePrice - product.fixedFee)
+        * scaledVolumeCm3(product.model, customization.dimensions) / product.model.volumeCm3 * ratio);
   }
   const plateCount = product.mesh?.selectedPlates.length ?? 0;
   const dimensions = labels.formatDimensions(customization.dimensions);
@@ -121,8 +192,15 @@ export function calculatePrice(product: Product, customization: Customization, l
       lines.push({ label: labels.coloredEngraving, amount: product.engraving.colorPrice, note: [...new Set(textColors)].join(', ') });
     }
   }
-  if (product.texture.enabled && surfaces.some(({ choices }) => choices.textureDataUrl)) {
-    lines.push({ label: labels.pictureTexture, amount: product.texture.price });
+  const textures = surfaces.flatMap(({ choices }) => {
+    const option = textureOption(product, choices.textureId);
+    return option ? [{ name: option.name, library: true }]
+      : product.texture.enabled && choices.textureDataUrl ? [{ name: labels.customPicture, library: false }] : [];
+  });
+  if (textures.length > 0) {
+    // Name the chosen shop textures; a set with only uploaded pictures keeps a plain line.
+    const note = textures.some(({ library }) => library) ? [...new Set(textures.map(({ name }) => name))].join(', ') : undefined;
+    lines.push({ label: labels.pictureTexture, amount: product.texture.price, ...(note && { note }) });
   }
   return { lines, unitPrice: roundCents(lines.reduce((sum, line) => sum + line.amount, 0)) };
 }

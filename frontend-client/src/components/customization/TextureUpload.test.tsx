@@ -14,7 +14,6 @@ let container: HTMLDivElement;
 let root: Root;
 let finish: (value: string) => void;
 const onChange = vi.fn();
-const config = { enabled: true, price: 1 };
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -38,7 +37,7 @@ function chooseFile() {
 }
 
 it('does not restore a texture removed while its replacement is processing', async () => {
-  act(() => root.render(<TextureUpload config={config} value="old-texture" onChange={onChange} />));
+  act(() => root.render(<TextureUpload value="old-texture" onChange={onChange} />));
   chooseFile();
   act(() => container.querySelector<HTMLButtonElement>('.btn--danger')!.click());
   expect(onChange).toHaveBeenLastCalledWith(null);
@@ -47,7 +46,7 @@ it('does not restore a texture removed while its replacement is processing', asy
 });
 
 it('does not apply an upload after the surface is unmounted', async () => {
-  act(() => root.render(<TextureUpload config={config} value={null} onChange={onChange} />));
+  act(() => root.render(<TextureUpload value={null} onChange={onChange} />));
   chooseFile();
   act(() => root.unmount());
   await act(async () => finish('late-texture'));
@@ -55,7 +54,7 @@ it('does not apply an upload after the surface is unmounted', async () => {
 });
 
 it('keeps the latest selection when uploads complete out of order', async () => {
-  act(() => root.render(<TextureUpload config={config} value={null} onChange={onChange} />));
+  act(() => root.render(<TextureUpload value={null} onChange={onChange} />));
   chooseFile();
   const finishFirst = finish;
   chooseFile();
@@ -68,7 +67,7 @@ it('keeps the latest selection when uploads complete out of order', async () => 
 });
 
 it('cancel preserves the previous texture and reset restores the default preview', async () => {
-  act(() => root.render(<TextureUpload config={config} value="old-texture" onChange={onChange} />));
+  act(() => root.render(<TextureUpload value="old-texture" onChange={onChange} />));
   chooseFile();
   await act(async () => finish('prepared-texture'));
   act(() => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Reset preparation')!.click());
@@ -81,7 +80,7 @@ it('cancel preserves the previous texture and reset restores the default preview
 });
 
 it('cancel invalidates an in-flight upload', async () => {
-  act(() => root.render(<TextureUpload config={config} value={null} onChange={onChange} />));
+  act(() => root.render(<TextureUpload value={null} onChange={onChange} />));
   chooseFile();
   act(() => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Cancel preparation')!.click());
   await act(async () => finish('late-texture'));

@@ -1,9 +1,42 @@
-import type { OrderItem, OrderStatus, Product } from './types';
+import type { CatalogModel, Order, OrderItem, OrderStatus, Product } from './types';
 
+/** The usual way of an order. Orders with a fixed price skip the quote; printing without a queue skips `queued`. */
+const STATUS_FLOW = ['received', 'quoted', 'accepted', 'paid', 'queued', 'printing', 'done', 'shipped', 'delivered'] as const satisfies readonly OrderStatus[];
+const SKIPPABLE: readonly OrderStatus[] = ['quoted', 'accepted', 'queued', 'done'];
+
+/** Statuses in which nothing has been produced (or put in a printer's queue) yet. */
+export const PRE_PRODUCTION_STATUSES: readonly OrderStatus[] = ['received', 'quoted', 'accepted', 'paid'];
+/** Statuses in which printed units can be inspected. */
+export const INSPECTION_STATUSES: readonly OrderStatus[] = ['printing', 'done', 'shipped', 'delivered'];
+
+function regularMoves(from: OrderStatus): OrderStatus[] {
+  const index = (STATUS_FLOW as readonly OrderStatus[]).indexOf(from);
+  if (index === -1) return [];
+  const ahead: OrderStatus[] = [];
+  for (const status of STATUS_FLOW.slice(index + 1)) {
+    ahead.push(status);
+    if (!SKIPPABLE.includes(status)) break;
+  }
+  return index < STATUS_FLOW.indexOf('shipped') ? [...ahead, 'rejected', 'cancelled'] : ahead;
+}
+
+/** Moves that need no explanation; every other move is possible as a correction with a reason. */
 export const ORDER_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
-  pending: ['paid', 'cancelled'], paid: ['printing', 'cancelled'],
-  printing: ['shipped', 'cancelled'], shipped: ['delivered'], delivered: [], cancelled: [],
+  received: regularMoves('received'), quoted: regularMoves('quoted'), accepted: regularMoves('accepted'), paid: regularMoves('paid'),
+  queued: regularMoves('queued'), printing: regularMoves('printing'), done: regularMoves('done'),
+  shipped: regularMoves('shipped'), delivered: regularMoves('delivered'), rejected: [], cancelled: [],
 };
+
+/**
+ * Whether changing to `to` must be sent as a correction with a reason: moves backward, or ahead past a
+ * status that can't be skipped. Within a printer's queue, taking a print back to waiting or out of the
+ * queue (to the status before queueing) is everyday work, not a correction.
+ */
+export function needsCorrection(order: Pick<Order, 'status' | 'printJob'>, to: OrderStatus): boolean {
+  if (to === order.status || ORDER_TRANSITIONS[order.status].includes(to)) return false;
+  return !(order.printJob && (to === 'queued' || to === order.printJob.previousStatus));
+}
+
 export interface ManufacturingAsset {
   id: string; name: string; sha256: string; sizeBytes: number; sourceUrl?: string;
 }
@@ -57,7 +90,7 @@ export interface OrderWorkflow {
 }
 export interface ManufacturingPackage {
   format: 'printforge-manufacturing-v1'; orderId: string; revision: number;
-  items: OrderItem[];
+  items: OrderItem<CatalogModel>[];
   remakeId?: string; proof?: OrderProof;
   assets: (ManufacturingAsset & { base64: string })[];
   instructions: string;

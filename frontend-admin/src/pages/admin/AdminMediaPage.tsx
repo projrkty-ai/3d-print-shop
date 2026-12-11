@@ -25,7 +25,7 @@ export function AdminMediaPage() {
                 {state.data.items.filter((item) => !unreferencedOnly || !item.inUse).map((item) => (
                   <tr key={item.id}>
                     <td><a href={resolveAssetUrl(item.url)} target="_blank" rel="noopener noreferrer">{item.id}</a></td>
-                    <td>{formatDateTime(item.uploadedAt)}</td>
+                    <td>{item.uploadedAt ? formatDateTime(item.uploadedAt) : '—'}</td>
                     <td>{t('{0} bytes', formatNumber(item.sizeBytes))}</td>
                     <td>{item.inUse ? t('Detected') : t('Not detected')}</td>
                   </tr>

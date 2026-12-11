@@ -1,11 +1,10 @@
 import express, { Router } from 'express';
 import { t } from '../i18n';
-import { ObjectId } from 'mongodb';
 import { MODEL_MAX_UPLOAD_BYTES } from '../domain/config';
 import type { AdminAuth } from '../auth';
-import { MODEL_FILE_URL_PREFIX, type Collections } from '../db';
-import { HttpError, notFound } from '../http';
+import { MODEL_FILE_URL_PREFIX, type Storage } from '../storage';
 import { sendDownload } from '../download';
+import { HttpError, notFound } from '../http';
 
 /** 3MF is a ZIP archive; STL is either "solid …" text or a binary file with an 84-byte header. */
 function looksLikeModelFile(data: Buffer): boolean {
@@ -14,7 +13,7 @@ function looksLikeModelFile(data: Buffer): boolean {
 }
 
 /** The browser URL-encodes the name (HTTP headers can't carry e.g. "ł"); keep letters, digits and a few separators. */
-function decodeFileName(header: string | undefined): string {
+export function decodeFileName(header: string | undefined): string {
   let name = header ?? '';
   try {
     name = decodeURIComponent(name);
@@ -24,7 +23,14 @@ function decodeFileName(header: string | undefined): string {
   return name.replace(/[^\p{L}\p{N}._\- ]+/gu, '_').slice(0, 255) || 'model';
 }
 
-export function modelFilesRouter(db: Collections, { requireAdmin }: AdminAuth) {
+/** Uploaded model files come from this API; other model URLs (e.g. bundled demos) are site paths or https. */
+export function assertModelUrl(url: string | undefined) {
+  if (!url || (/^\/(?!\/)\S+$/.test(url) && !url.includes('\\'))) return;
+  if (/^https:\/\//i.test(url) && URL.canParse(url) && !/[\s\\]/.test(url) && !new URL(url).username && !new URL(url).password) return;
+  throw new HttpError(400, t('productProblems'), [t('modelUrl')]);
+}
+
+export function modelFilesRouter(db: Storage, { requireAdmin }: AdminAuth) {
   const router = Router();
 
   /**
@@ -36,28 +42,21 @@ export function modelFilesRouter(db: Collections, { requireAdmin }: AdminAuth) {
     requireAdmin,
     express.raw({ type: 'application/octet-stream', limit: MODEL_MAX_UPLOAD_BYTES }),
     async (req, res) => {
-      const data: Buffer | null = Buffer.isBuffer(req.body) ? req.body : null;
-      if (!data || data.length === 0) {
+      const data: unknown = req.body;
+      if (!Buffer.isBuffer(data) || data.length === 0) {
         throw new HttpError(400, t('modelBody'));
       }
       if (!looksLikeModelFile(data)) throw new HttpError(400, t('invalidModel'));
       const fileName = decodeFileName(req.get('x-file-name'));
 
-      const upload = db.modelFiles.openUploadStream(fileName, { metadata: { uploadedAt: new Date() } });
-      await new Promise<void>((resolve, reject) => {
-        upload.once('finish', () => resolve());
-        upload.once('error', reject);
-        upload.end(data);
-      });
-      const url = `${MODEL_FILE_URL_PREFIX}${upload.id.toHexString()}`;
+      const id = await db.modelFiles.upload(fileName, data, { uploadedAt: new Date().toISOString() });
+      const url = `${MODEL_FILE_URL_PREFIX}${id}`;
       res.status(201).location(url).json({ url, fileName, sizeBytes: data.length });
     },
   );
 
   router.get('/:id', async (req, res) => {
-    if (!ObjectId.isValid(req.params.id)) throw notFound('Model file');
-    const id = new ObjectId(req.params.id);
-    const [file] = await db.modelFiles.find({ _id: id }).toArray();
+    const file = await db.modelFiles.find(String(req.params.id).toLowerCase());
     if (!file) throw notFound('Model file');
     res.set({
       'Content-Type': 'application/octet-stream',
@@ -65,7 +64,7 @@ export function modelFilesRouter(db: Collections, { requireAdmin }: AdminAuth) {
       // A file's contents never change: replacing a model uploads a new file with a new id.
       'Cache-Control': 'public, max-age=31536000, immutable',
     });
-    sendDownload(db.modelFiles.openDownloadStream(id), res);
+    sendDownload(db.modelFiles.openDownloadStream(file.id), res);
   });
 
   return router;
