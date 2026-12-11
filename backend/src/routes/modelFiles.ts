@@ -36,8 +36,8 @@ export function modelFilesRouter(db: Collections, { requireAdmin }: AdminAuth) {
     requireAdmin,
     express.raw({ type: 'application/octet-stream', limit: MODEL_MAX_UPLOAD_BYTES }),
     async (req, res) => {
-      const data: unknown = req.body;
-      if (!Buffer.isBuffer(data) || data.length === 0) {
+      const data: Buffer | null = Buffer.isBuffer(req.body) ? req.body : null;
+      if (!data || data.length === 0) {
         throw new HttpError(400, t('modelBody'));
       }
       if (!looksLikeModelFile(data)) throw new HttpError(400, t('invalidModel'));

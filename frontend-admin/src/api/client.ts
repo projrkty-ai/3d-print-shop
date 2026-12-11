@@ -1,7 +1,7 @@
 import { t } from '../i18n';
 import type { MediaLibrary, ModeratedReview, Order, OrderReport, OrderStatus, Product } from '../types';
 import { API_BASE_URL, resolveAssetUrl } from './urls';
-import type { ManufacturingPackage } from '../../../shared/domain/orderWorkflow';
+import type { ManufacturingPackage, WorkflowActionInput } from '../../../shared/domain/orderWorkflow';
 
 /** What the admin sends when creating or updating a product; the server manages id and timestamps. */
 export type ProductBody = Omit<Product, 'id' | 'createdAt' | 'updatedAt'>;
@@ -46,7 +46,7 @@ export function setAdminToken(token: string | null) {
 }
 
 interface RequestOptions {
-  json?: unknown;
+  json?: object;
   body?: BodyInit;
   headers?: Record<string, string>;
 }
@@ -148,7 +148,7 @@ export const api = {
     request<ModeratedReview>('PATCH', `/reviews/${encodeURIComponent(id)}`, { json: { status } }),
   updateOrder: (id: string, changes: Partial<Pick<Order, 'status' | 'adminNote' | 'trackingUrl'>> & { revision: number; correction?: boolean; note?: string }) =>
     request<Order>('PATCH', orderPath(id), { json: changes }),
-  orderWorkflow: (id: string, action: Record<string, unknown>) =>
+  orderWorkflow: (id: string, action: WorkflowActionInput & { revision: number }) =>
     request<Order>('POST', `${orderPath(id)}/workflow`, { json: action }),
   manufacturingPackage: (id: string, remakeId?: string) =>
     request<ManufacturingPackage>('GET', `${orderPath(id)}${remakeId ? `/remakes/${encodeURIComponent(remakeId)}` : ''}/package`),

@@ -47,7 +47,10 @@ describe('tab-scoped product recovery', () => {
 
   it('propagates unavailable/quota storage errors for the editor to surface without modifying edits', () => {
     const base = createSeedProducts()[0];
-    const storage = { setItem() { throw new Error('quota'); }, getItem() { throw new Error('blocked'); } } as unknown as Storage;
+    const storage: Storage = {
+      length: 0, clear() {}, key: () => null, removeItem() {},
+      setItem() { throw new Error('quota'); }, getItem() { throw new Error('blocked'); },
+    };
     expect(() => writeRecovery(makeRecovery(base, base), storage)).toThrow('quota');
     expect(() => readRecovery(base.id, storage)).toThrow('blocked');
     expect(base.name).toBe(createSeedProducts()[0].name);

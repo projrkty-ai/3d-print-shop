@@ -637,4 +637,6 @@ export const pl = {
   "Engraving can have at most {0} lines.": "Grawer może mieć maksymalnie {0} wierszy.",
   "Engraving can be at most {0} characters.": "Grawer może mieć maksymalnie {0} znaków.",
   "Use letters, numbers, spaces and basic punctuation (. , ! ? ' & - # @ : +) only.": "Używaj tylko liter, cyfr, spacji i podstawowych znaków interpunkcyjnych (. , ! ? ' & - # @ : +).",
+  "{0} (copy)": "{0} (kopia)",
+  "(unnamed)": "(bez nazwy)",
 } as const;

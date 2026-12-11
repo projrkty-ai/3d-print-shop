@@ -38,8 +38,8 @@ export function mediaFilesRouter(db: Collections, { requireAdmin }: AdminAuth) {
     res.status(204).end();
   }));
   router.post('/', requireAdmin, express.raw({ type: 'application/octet-stream', limit: IMAGE_MAX_BYTES }), async (req, res) => {
-    const data: unknown = req.body;
-    if (!Buffer.isBuffer(data) || data.length === 0) {
+    const data: Buffer | null = Buffer.isBuffer(req.body) ? req.body : null;
+    if (!data || data.length === 0) {
       throw new HttpError(400, t('imageBody'));
     }
     let type: Awaited<ReturnType<typeof fileTypeFromBuffer>>;
@@ -66,8 +66,8 @@ export function mediaFilesRouter(db: Collections, { requireAdmin }: AdminAuth) {
     const id = new ObjectId(req.params.id);
     const [file] = await db.mediaFiles.find({ _id: id }).toArray();
     if (!file) throw notFound('Image');
-    const contentType: unknown = file.metadata?.contentType;
-    if (typeof contentType !== 'string' || !ALLOWED_IMAGES.has(contentType)) throw notFound('Image');
+    const contentType: string | null = typeof file.metadata?.contentType === 'string' ? file.metadata.contentType : null;
+    if (!contentType || !ALLOWED_IMAGES.has(contentType)) throw notFound('Image');
     res.set({
       'Content-Type': contentType,
       'Content-Length': String(file.length),

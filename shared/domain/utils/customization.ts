@@ -25,8 +25,9 @@ export function defaultCustomization(product: Product): Customization {
   };
 }
 
-const isDimensions = (value: unknown): value is Dimensions =>
-  typeof value === 'object' && value !== null && AXES.every((axis) => typeof (value as Dimensions)[axis] === 'number');
+/** Saved or submitted data may predate the current shape, so the declared type is still checked at runtime. */
+const isDimensions = (value: Dimensions | null | undefined): value is Dimensions =>
+  typeof value === 'object' && value !== null && AXES.every((axis) => typeof value[axis] === 'number');
 
 /**
  * Repairs choices that no longer match the product (e.g. an admin removed a color

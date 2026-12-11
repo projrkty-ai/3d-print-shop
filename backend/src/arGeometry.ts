@@ -25,6 +25,15 @@ export function stlTriangles(data: Buffer): Triangle[] {
   return result;
 }
 
+/**
+ * STL is Z-up with the front at -Y; glTF is Y-up with the front at +Z. This is the same
+ * -90° rotation about X as the storefront preview, so the AR model is never a mirror image.
+ */
+export function stlToYUp(triangles: Triangle[]): Triangle[] {
+  const rotate = ([x, y, z]: Triangle[0]): Triangle[0] => [x, z, y === 0 ? 0 : -y];
+  return triangles.map<Triangle>(([a, b, c]) => [rotate(a), rotate(b), rotate(c)]);
+}
+
 /** Fit the validated mesh bounding box to explicit manufactured dimensions, in meters. */
 export function trueScaleGlb(triangles: Triangle[], dimensions: Dimensions): Buffer {
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];

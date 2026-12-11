@@ -6,8 +6,8 @@ import type { Collections } from '../db';
 import { modelFileId, withoutMongoId } from '../db';
 import { HttpError, notFound } from '../http';
 import { defaultCustomization } from '../domain/utils/customization';
-import { organizerTriangles, templateStl, type Triangle } from '../templateGeometry';
-import { stlTriangles, trueScaleGlb } from '../arGeometry';
+import { organizerTriangles, templateStl } from '../templateGeometry';
+import { stlToYUp, stlTriangles, trueScaleGlb } from '../arGeometry';
 import { configurationFeatureErrors, uniformDimensions } from '../../../shared/domain/utils/productFeatures';
 import { PRINT_MAX_MM, PRINT_MIN_MM } from '../domain/config';
 
@@ -45,16 +45,17 @@ export function productAssetsRouter(db: Collections) {
       const id = modelFileId(product.mesh.url);
       let data: Buffer;
       if (id) {
+        if (!await db.modelFiles.find({ _id: id }).next()) throw notFound('Model file');
         const chunks: Buffer[] = [];
         for await (const chunk of db.modelFiles.openDownloadStream(id)) chunks.push(Buffer.from(chunk));
         data = Buffer.concat(chunks);
       } else if (/^\/models\/[a-z0-9_-]+\.stl$/i.test(product.mesh.url)) {
-        data = await readFile(fileURLToPath(new URL(`../../public${product.mesh.url}`, import.meta.url)));
+        data = await readFile(fileURLToPath(new URL(`../../public${product.mesh.url}`, import.meta.url))).catch((error: unknown) => {
+          if (error instanceof Error && 'code' in error && error.code === 'ENOENT') throw notFound('Model file');
+          throw error;
+        });
       } else throw new HttpError(400, 'AR requires a shop-hosted validated model; remote assets are not fetched.');
-      triangles = stlTriangles(data);
-      // STL coordinates are conventionally x=width, y=depth, z=height.
-      const yUp = ([x, y, z]: Triangle[0]): Triangle[0] => [x, z, y];
-      triangles = triangles.map<Triangle>(([a, b, c]) => [yUp(a), yUp(c), yUp(b)]);
+      triangles = stlToYUp(stlTriangles(data));
     }
     res.set({ 'Content-Type': 'model/gltf-binary', 'Cache-Control': 'no-store' }).send(trueScaleGlb(triangles, dimensions));
   });

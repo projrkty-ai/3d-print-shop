@@ -15,7 +15,7 @@ import { validateTextureImages } from './textures';
 import { withCatalogMutation } from './catalogMutation';
 import { pinManufacturing, workflowOf } from './orderWorkflow';
 import { configurationFeatureErrors } from '../../shared/domain/utils/productFeatures';
-import { canonicalJson } from '../../shared/domain/utils/canonicalJson';
+import { canonicalJson, compareCodeUnits } from '../../shared/domain/utils/canonicalJson';
 
 const roundCents = (value: number) => Math.round(value * 100) / 100;
 
@@ -94,7 +94,7 @@ function pricedPreview(input: OrderInput, productsById: Map<string, Product>): P
     throw new HttpError(400, t('orderProblems'), [t('invalidPrice')]);
   }
   const products = [...productsById.values()].map((product) => ({ id: product.id, revision: product.revision ?? 1 }))
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .sort((a, b) => compareCodeUnits(a.id, b.id));
   const digest = createHash('sha256').update(canonicalJson({ items, total, currency: CURRENCY, products })).digest('hex');
   return { digest, items, total, currency: CURRENCY };
 }

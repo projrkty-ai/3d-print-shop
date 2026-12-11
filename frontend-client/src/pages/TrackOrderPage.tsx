@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api/client';
-import { t } from '../i18n';
+import { LOCALE, t } from '../i18n';
 import { Link } from 'react-router';
 import { useCart } from '../store/CartContext';
 import { useProducts } from '../store/ProductsContext';
@@ -8,6 +8,7 @@ import type { OrderStatus, TrackedOrder } from '../types';
 import { formatPrice } from '../utils/pricing';
 import { prepareReorder } from '../utils/reorder';
 import { isTrackingUrl } from '../../../shared/domain/utils/trackingUrl';
+import type { GuestActionInput } from '../../../shared/domain/orderWorkflow';
 
 const statusLabels: Record<OrderStatus, () => string> = {
   pending: () => t('Pending'),
@@ -71,22 +72,23 @@ export function TrackOrderPage() {
     }
   }
 
-  async function workflowAction(action: Record<string, unknown>) {
+  async function workflowAction(action: GuestActionInput) {
     if (!order?.workflow) return;
     setBusy(true); setError(''); setWorkflowMessage('');
     try {
       const workflow = await api.orderWorkflow(number.trim(), token.trim(), { ...action, revision: order.workflow.revision });
       setOrder({ ...order, workflow });
       setComment(''); setDefectEvidence(undefined);
-      setWorkflowMessage('Your response has been recorded.');
+      setWorkflowMessage(t('Your response has been recorded.'));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not record your response.');
+      setError(err instanceof Error ? err.message : t('Could not record your response.'));
       if (err instanceof ApiError && err.status === 409) {
         try { setOrder(await api.trackOrder(number.trim(), token.trim())); } catch { /* Keep the current view if reloading fails. */ }
       }
     } finally { setBusy(false); }
   }
 
+  const proof = order?.workflow?.proof;
   return (
     <div className="card">
       <h1>{t('Track your order')}</h1>
@@ -110,38 +112,43 @@ export function TrackOrderPage() {
           <ul>{order.items.map((item, index) => <li key={index}>{item.quantity} × {item.productName}: {formatPrice(item.lineTotal)}</li>)}</ul>
           <p>{t('Total')}: {formatPrice(order.total)}</p>
           <p className="muted">{t('Payment is arranged separately and is not tracked online.')}</p>
-          {order.workflow?.proof && <section>
-            <h3>Review personalization proof — version {order.workflow.proof.version}</h3>
-            <p>{order.workflow.proof.description}</p>
-            {order.workflow.proof.image && <img src={order.workflow.proof.image} alt={`Personalization proof version ${order.workflow.proof.version}`} style={{ maxWidth: '100%' }} />}
-            {order.workflow.proof.decision
-              ? <p>Your decision for this exact version: {order.workflow.proof.decision.outcome} {order.workflow.proof.decision.comment}</p>
+          {proof && <section>
+            <h3>{t('Review personalization proof — version {value0}', { value0: proof.version })}</h3>
+            <p>{proof.description}</p>
+            {proof.image && <img src={proof.image} alt={t('Personalization proof version {value0}', { value0: proof.version })} style={{ maxWidth: '100%' }} />}
+            {proof.decision
+              ? <p>{t('Your decision for this exact version:')} {t(proof.decision.outcome)} {proof.decision.comment}</p>
               : <>
-                <p>Review the exact lettering and image arrangement. Approval applies only to this version; a replacement requires new approval. A correction request does not change the agreed items or price.</p>
-                <label className="field"><span>Comment / requested correction</span><textarea disabled={busy} maxLength={5000} value={comment} onChange={(e) => setComment(e.target.value)} /></label>
+                <p>{t('Review the exact lettering and image arrangement. Approval applies only to this version; a replacement requires new approval. A correction request does not change the agreed items or price.')}</p>
+                <label className="field"><span>{t('Comment / requested correction')}</span><textarea disabled={busy} maxLength={5000} value={comment} onChange={(e) => setComment(e.target.value)} /></label>
                 <button type="button" className="btn btn--primary" disabled={busy} onClick={() => {
-                  if (window.confirm(`Approve personalization proof version ${order.workflow?.proof?.version}?`)) void workflowAction({ action: 'proof', version: order.workflow?.proof?.version, outcome: 'approved', comment });
-                }}>Approve this proof version</button>
-                <button type="button" className="btn btn--ghost" disabled={busy || !comment.trim()} onClick={() => void workflowAction({ action: 'proof', version: order.workflow?.proof?.version, outcome: 'correction', comment })}>Request correction</button>
+                  if (window.confirm(t('Approve personalization proof version {value0}?', { value0: proof.version }))) void workflowAction({ action: 'proof', version: proof.version, outcome: 'approved', comment });
+                }}>{t('Approve this proof version')}</button>
+                <button type="button" className="btn btn--ghost" disabled={busy || !comment.trim()} onClick={() => void workflowAction({ action: 'proof', version: proof.version, outcome: 'correction', comment })}>{t('Request correction')}</button>
               </>}
           </section>}
-          {order.workflow?.proofRequired && !order.workflow.proof && <p>Production is waiting for the shop to prepare a personalization proof.</p>}
+          {order.workflow?.proofRequired && !proof && <p>{t('Production is waiting for the shop to prepare a personalization proof.')}</p>}
           {order.workflow?.deliveredAt && <section>
-            <h3>Report a defect</h3>
-            <p>Defect reports are accepted for {order.workflow.defectWindowDays} days after delivery, until {order.workflow.defectDeadline && new Date(order.workflow.defectDeadline).toLocaleString()}.</p>
+            <h3>{t('Report a defect')}</h3>
+            <p>{t('Defect reports are accepted for {value0} days after delivery, until {value1}.', {
+              value0: order.workflow.defectWindowDays,
+              value1: order.workflow.defectDeadline ? new Date(order.workflow.defectDeadline).toLocaleString(LOCALE) : '—',
+            })}</p>
             {order.status === 'delivered' && order.workflow.defectDeadline && Date.now() <= Date.parse(order.workflow.defectDeadline) ? <>
-              <label className="field"><span>Item</span><select disabled={busy} value={defectLine} onChange={(e) => { setDefectLine(Number(e.target.value)); setDefectUnit(1); }}>{order.items.map((item, index) => <option key={index} value={index}>{item.productName}</option>)}</select></label>
-              <label className="field"><span>Unit number</span><input disabled={busy} type="number" min={1} max={order.items[defectLine]?.quantity ?? 1} value={defectUnit} onChange={(e) => setDefectUnit(Number(e.target.value))} /></label>
-              <label className="field"><span>Describe the defect</span><textarea disabled={busy} maxLength={5000} value={comment} onChange={(e) => setComment(e.target.value)} /></label>
-              <label className="field"><span>Private evidence image (PNG, JPEG, WebP; up to 5 MB)</span><input disabled={busy} type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => {
+              <label className="field"><span>{t('Item')}</span><select disabled={busy} value={defectLine} onChange={(e) => { setDefectLine(Number(e.target.value)); setDefectUnit(1); }}>{order.items.map((item, index) => <option key={index} value={index}>{item.productName}</option>)}</select></label>
+              <label className="field"><span>{t('Unit number')}</span><input disabled={busy} type="number" min={1} max={order.items[defectLine]?.quantity ?? 1} value={defectUnit} onChange={(e) => setDefectUnit(Number(e.target.value))} /></label>
+              <label className="field"><span>{t('Describe the defect')}</span><textarea disabled={busy} maxLength={5000} value={comment} onChange={(e) => setComment(e.target.value)} /></label>
+              <label className="field"><span>{t('Private evidence image (PNG, JPEG, WebP; up to 5 MB)')}</span><input disabled={busy} type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => {
                 const file = e.target.files?.[0]; setDefectEvidence(undefined);
                 if (!file) return;
-                if (file.size > 5_000_000 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { setError('Choose an image under 5 MB.'); return; }
+                if (file.size > 5_000_000 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { setError(t('Choose an image under 5 MB.')); return; }
                 const reader = new FileReader(); reader.onload = () => setDefectEvidence(String(reader.result)); reader.readAsDataURL(file);
               }} /></label>
-              <button type="button" disabled={busy || !comment.trim()} className="btn btn--primary" onClick={() => void workflowAction({ action: 'defect', line: defectLine, unit: defectUnit, comment, evidence: defectEvidence })}>Submit private defect report</button>
-            </> : <p>The reporting window is closed.</p>}
-            <ul>{order.workflow.defects.map((d) => <li key={d.id}>{new Date(d.at).toLocaleString()}: item {d.line + 1}, unit {d.unit} — {d.comment}</li>)}</ul>
+              <button type="button" disabled={busy || !comment.trim()} className="btn btn--primary" onClick={() => void workflowAction({ action: 'defect', line: defectLine, unit: defectUnit, comment, evidence: defectEvidence })}>{t('Submit private defect report')}</button>
+            </> : <p>{t('The reporting window is closed.')}</p>}
+            <ul>{order.workflow.defects.map((d) => <li key={d.id}>{t('{value0}: item {value1}, unit {value2}', {
+              value0: new Date(d.at).toLocaleString(LOCALE), value1: d.line + 1, value2: d.unit,
+            })} — {d.comment}</li>)}</ul>
           </section>}
           {workflowMessage && <p role="status">{workflowMessage}</p>}
           <p className="muted">{t('Reorders use current prices. Check the cart before placing a new order.')}</p>

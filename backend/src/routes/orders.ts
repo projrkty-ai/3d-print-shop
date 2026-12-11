@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { t } from '../i18n';
 import { ORDER_STATUSES, type OrderStatus } from '../domain/types';
 import type { AdminAuth } from '../auth';
-import { withoutOrderSecrets, type Collections } from '../db';
+import { withoutOrderSecrets, type Collections, type OrderDocument } from '../db';
 import { HttpError, notFound } from '../http';
 import { createOrder, previewOrder } from '../orders';
 import { orderInput, orderListQuery } from '../schemas';
@@ -11,7 +11,7 @@ import { validTrackingToken } from '../tracking';
 import { isTrackingUrl } from '../../../shared/domain/utils/trackingUrl';
 import { applyGuestAction, applyWorkflowAction, guestAction, guestWorkflow, hydrateOrderWorkflow, manufacturingPackage, mutateOrder, orderPatch, patchOrder, workflowAction, workflowAssetIds, withWorkflowImage } from '../orderWorkflow';
 import { withCatalogMutation } from '../catalogMutation';
-import { ObjectId } from 'mongodb';
+import { ObjectId, type Filter } from 'mongodb';
 
 const trackingInput = z.object({
   number: z.string().trim().min(1).max(100),
@@ -76,7 +76,7 @@ export function ordersRouter(db: Collections, { requireAdmin }: AdminAuth) {
       throw new HttpError(400, t('unknownStatus', ORDER_STATUSES.join(', ')));
     }
     const { status, limit, search, cursor: cursorId } = orderListQuery.parse(req.query);
-    const filter: Record<string, unknown> = status ? { status } : {};
+    const filter: Filter<OrderDocument> = status ? { status } : {};
     if (search?.trim()) {
       const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       filter.$or = [

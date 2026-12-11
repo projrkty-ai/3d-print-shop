@@ -75,7 +75,7 @@ function isProduct(value: unknown, id: string): value is Product {
       Array.isArray(product.mesh.selectedPlates) && typeof product.mesh.url === 'string'));
 }
 
-function serialize(value: unknown): string {
+function serialize(value: Product | ProductRecovery): string {
   return JSON.stringify(value, (_key, value: unknown) =>
     typeof value === 'number' && !Number.isFinite(value) ? { __printforgeNumber: String(value) } : value);
 }

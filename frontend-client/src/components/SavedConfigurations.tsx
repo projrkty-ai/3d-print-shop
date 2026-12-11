@@ -3,6 +3,7 @@ import { t } from '../i18n';
 import type { Customization } from '../types';
 import { isProductDraft, restoreCustomization, saveCustomization, type ProductDraft } from '../store/useProductDraft';
 import { usePersistentState } from '../store/usePersistentState';
+import { createId } from '../utils/ids';
 
 interface SavedConfiguration {
   id: string;
@@ -38,7 +39,7 @@ export function SavedConfigurations({ productId, customization, quantity, onRest
   );
   const save = () => {
     if (!name.trim() || saved.length >= 20) return;
-    const id = crypto.randomUUID();
+    const id = createId();
     setSaved((previous) => [...previous, {
       id, name: name.trim(),
       draft: { version: 1, customization: saveCustomization(customization), quantity },
@@ -71,7 +72,7 @@ export function SavedConfigurations({ productId, customization, quantity, onRest
               <button type="button" className="btn btn--ghost" disabled={saved.length >= 20}
                 aria-label={t('Duplicate {value0}', { value0: item.name })}
                 onClick={() => {
-                  const id = crypto.randomUUID();
+                  const id = createId();
                   setSaved((previous) => previous.length >= 20 ? previous : [...previous, {
                     ...item, id, name: t('Copy of {value0}', { value0: item.name }).slice(0, 80),
                   }]);

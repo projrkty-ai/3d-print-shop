@@ -4,7 +4,7 @@ import { ObjectId } from 'mongodb';
 import { z } from 'zod';
 import { decodeImageDataUrl } from './textures';
 import type { Order, OrderItem, Product } from './domain/types';
-import { ORDER_TRANSITIONS, type GuestOrderWorkflow, type ManufacturingAsset, type ManufacturingPackage, type OrderWorkflow } from '../../shared/domain/orderWorkflow';
+import { ORDER_TRANSITIONS, type GuestActionInput, type GuestOrderWorkflow, type ManufacturingAsset, type ManufacturingPackage, type OrderWorkflow, type WorkflowActionInput } from '../../shared/domain/orderWorkflow';
 import { modelFileId, type Collections } from './db';
 import { HttpError, notFound } from './http';
 import { templateStl } from './templateGeometry';
@@ -32,6 +32,14 @@ export const guestAction = z.discriminatedUnion('action', [
   z.object({ action: z.literal('proof'), revision, version: z.number().int().positive(), outcome: z.enum(['approved', 'correction']), comment: note.optional() }),
   z.object({ action: z.literal('defect'), revision, line: z.number().int().nonnegative(), unit: z.number().int().positive(), comment: note.min(1), evidence: image.optional() }),
 ]);
+
+// Compile-time guard: both schemas must describe exactly the shared action contracts plus the order revision.
+type Revised<Action> = Action extends object ? Action & { revision: number } : never;
+type Same<A, B> = [A, B] extends [B, A] ? true : never;
+const _workflowActionMatches: Same<z.infer<typeof workflowAction>, Revised<WorkflowActionInput>> = true;
+const _guestActionMatches: Same<z.infer<typeof guestAction>, Revised<GuestActionInput>> = true;
+void _workflowActionMatches;
+void _guestActionMatches;
 
 export function workflowOf(order: Order): OrderWorkflow {
   return order.workflow ?? {

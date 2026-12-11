@@ -108,7 +108,9 @@ must never contain `ADMIN_TOKEN`; the key is entered by the administrator at sig
 - Analyze a picked model locally and preview with an object URL. Upload only on Save,
   replace the blob URL with the API result, then save metadata. Revoke owned blob URLs
   on replacement/unmount. Do not upload on file selection or delete a shared backend
-  file directly from the browser.
+  file directly from the browser. The model card caches the bytes and analysis of the
+  file it last read: remount it whenever the whole draft is replaced (discard, recovery
+  restore, server reload) so a dropped upload is never reanalyzed into another model.
 - One or more selected 3MF plates form one product set. Changing selection reanalyzes
   dimensions/volume and keeps existing layout by plate ID plus renamed part labels.
   Replacing the file clears old plate layouts. Do not persist embedded plate thumbnails.

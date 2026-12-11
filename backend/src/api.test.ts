@@ -3,7 +3,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSeedProducts } from './domain/data/seedProducts';
-import type { Customization, Order, OrderInput, Product } from './domain/types';
+import type { Customization, Order, OrderInput, OrderItem, Product } from './domain/types';
 import { createApp } from './app';
 import { ensureIndexes, openDatabase, seedProducts, type Collections } from './db';
 
@@ -670,7 +670,7 @@ describe('orders', () => {
         },
       },
     }])).expect(201);
-    expect(order.items[0].plates.map((plate: { appearance: { decorationLayout: unknown } }) => plate.appearance.decorationLayout)).toEqual([first, second]);
+    expect(order.items[0].plates.map((plate: NonNullable<OrderItem['plates']>[number]) => plate.appearance?.decorationLayout)).toEqual([first, second]);
     expect(order.items[0].customization).not.toHaveProperty('decorationLayout');
     expect(order.items[0].customization.plates['1']).not.toHaveProperty('decorationLayout');
     await request(app).put('/api/products/twisted-star-vase').set(admin).send({

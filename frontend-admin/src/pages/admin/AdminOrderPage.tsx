@@ -9,7 +9,7 @@ import { configuredItemSurfaces } from '../../utils/customization';
 import { formatPrice } from '../../utils/pricing';
 import { formatDateTime, OrderStatusBadge, STATUS_LABELS } from './orderDisplay';
 import { useAdminData } from './useAdminData';
-import { ORDER_TRANSITIONS } from '../../../../shared/domain/orderWorkflow';
+import { ORDER_TRANSITIONS, type WorkflowActionInput } from '../../../../shared/domain/orderWorkflow';
 
 export function AdminOrderPage() {
   const { orderId = '' } = useParams();
@@ -257,7 +257,7 @@ function ProductionWorkflow({ order, onSaved }: { order: Order; onSaved: (order:
   const [message, setMessage] = useState('');
   const currentProof = w?.proofs.at(-1);
   const remakeLabels = { pending: t('Pending'), printing: t('Printing'), passed: t('Passed'), failed: t('Failed'), fulfilled: t('Fulfilled') };
-  async function act(action: Record<string, unknown>) {
+  async function act(action: WorkflowActionInput) {
     setBusy(true); setMessage('');
     try {
       onSaved(await api.orderWorkflow(order.id, { ...action, revision: w?.revision ?? 0 }));
@@ -329,7 +329,7 @@ function ProductionWorkflow({ order, onSaved }: { order: Order; onSaved: (order:
     <label className="field"><span>{t('Link a defect or failed inspection')}</span><select value={origin} onChange={(e) => setOrigin(e.target.value)}><option value="">{t('Select a case')}</option>{w?.defects.map((d) => <option key={d.id} value={`defect:${d.id}`}>{t('Defect: line {0}, unit {1}', d.line + 1, d.unit)}</option>)}{w?.inspections.filter((i) => i.outcome === 'fail').map((i) => <option key={i.id} value={`inspection:${i.id}`}>{t('Failed inspection: line {0}, unit {1}', i.line + 1, i.unit)}</option>)}</select></label>
     <label className="field"><span>{t('Remake explanation')}</span><textarea value={reason} maxLength={5000} onChange={(e) => setReason(e.target.value)} /></label>
     <label><input type="checkbox" checked={corrected} onChange={(e) => setCorrected(e.target.checked)} /> {t('Use explicitly approved correction (current approved proof)')}</label>
-    <button type="button" disabled={busy || !origin || !reason.trim() || (corrected && currentProof?.decision?.outcome !== 'approved')} onClick={() => void act({ action: 'remake', reason, specification: corrected ? 'approved-correction' : 'original', ...(corrected && { proofVersion: currentProof?.version }), [origin.startsWith('defect:') ? 'defectId' : 'inspectionId']: origin.split(':')[1] })}>{t('Create separate remake job')}</button>
+    <button type="button" disabled={busy || !origin || !reason.trim() || (corrected && currentProof?.decision?.outcome !== 'approved')} onClick={() => void act({ action: 'remake', reason, specification: corrected ? 'approved-correction' : 'original', ...(corrected && { proofVersion: currentProof?.version }), ...(origin.startsWith('defect:') ? { defectId: origin.split(':')[1] } : { inspectionId: origin.split(':')[1] }) })}>{t('Create separate remake job')}</button>
     <ul>{w?.remakes.map((r) => <li key={r.id}><strong>{r.id}</strong>: {r.reason} — {r.specification === 'original' ? t('Original specification') : t('Approved correction')} {r.proofVersion && `(${t('Proof {0}', r.proofVersion)})`} — {remakeLabels[r.status]}
       <button type="button" disabled={busy} onClick={() => void packageDownload(r.id)}>{t('Download remake package')}</button>
       {(r.status === 'pending' || r.status === 'failed') && <button type="button" disabled={busy} onClick={() => void act({ action: 'remake-status', id: r.id, status: 'printing', note: 'Remake production started' })}>{t('Start remake')}</button>}

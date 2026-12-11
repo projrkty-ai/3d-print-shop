@@ -184,13 +184,15 @@ describe('multi-color models', () => {
 describe('normalizeCustomization', () => {
   it('falls back to valid choices when options were removed', () => {
     const product = vase();
-    const c = {
+    // A draft saved by an older version: fields the current shape requires are missing.
+    const legacy: Partial<Customization> = {
       dimensions: undefined,
       colorId: 'deleted',
       engravingText: 'Hi',
       engravingFont: 'Comic Sans',
       textureDataUrl: null,
-    } as unknown as Customization;
+    };
+    const c = legacy as Customization;
     expect(normalizeCustomization(product, c)).toMatchObject({
       dimensions: dims(110, 110, 200),
       colorId: 'white',

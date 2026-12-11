@@ -44,6 +44,7 @@ export function AdminOrdersPage() {
           type="search"
           className="admin__search"
           placeholder={t("Search by order number, name or email…")}
+          aria-label={t("Search by order number, name or email…")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -95,7 +96,7 @@ export function AdminOrdersPage() {
               {orders.length === 0 && (
                 <tr>
                   <td colSpan={6} className="muted admin-table__empty">
-                    {state.data.length === 0 ? t("No orders yet.") : t("No orders match your search.")}
+                    {status || query.trim() ? t("No orders match your search.") : t("No orders yet.")}
                   </td>
                 </tr>
               )}

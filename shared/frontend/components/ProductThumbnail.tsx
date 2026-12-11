@@ -1,3 +1,4 @@
+import { resolveAssetUrl } from '@app/api/urls';
 import { logThumbnailError } from '@app/utils/previewLogging';
 import { t } from '@app/i18n';
 import { useEffect, useRef, useState } from 'react';
@@ -69,4 +70,3 @@ export function ProductThumbnail({ product }: { product: Product }) {
   const key = JSON.stringify([product.mesh.url, product.mesh.selectedPlates, color]);
   return <ModelThumbnail key={key} mesh={product.mesh} shape={product.shape} color={color} />;
 }
-import { resolveAssetUrl } from '@app/api/urls';

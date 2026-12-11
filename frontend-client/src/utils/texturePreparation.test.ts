@@ -9,11 +9,14 @@ function setup(width = 200, height = 100) {
     naturalWidth = width; naturalHeight = height; onload: (() => void) | null = null;
     set src(_value: string) { queueMicrotask(() => this.onload?.()); }
   });
-  const context = {
+  const pixels: ImageData = { data: new Uint8ClampedArray([10, 20, 30, 255]), width: 1, height: 1, colorSpace: 'srgb' };
+  // A typed double of exactly the canvas operations that texture preparation uses.
+  const context: Pick<CanvasRenderingContext2D,
+    'fillStyle' | 'fillRect' | 'translate' | 'rotate' | 'drawImage' | 'getImageData' | 'putImageData'> = {
     fillStyle: '', fillRect: vi.fn(), translate: vi.fn(), rotate: vi.fn(), drawImage: vi.fn(),
-    getImageData: vi.fn(() => ({ data: new Uint8ClampedArray([10, 20, 30, 255]) })), putImageData: vi.fn(),
+    getImageData: vi.fn(() => pixels), putImageData: vi.fn(),
   };
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as CanvasRenderingContext2D);
   const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,AA==');
   return { context, encode };
 }

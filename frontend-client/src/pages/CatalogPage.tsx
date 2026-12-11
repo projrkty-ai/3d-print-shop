@@ -59,7 +59,7 @@ export function CatalogPage() {
       </section>
 
       <div className="catalog-controls" aria-label={t("Catalog filters")}>
-        <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("Search products…")} />
+        <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("Search products…")} aria-label={t("Search products…")} />
         <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label={t("Filter by category")}>
           <option value="">{t("All categories")}</option>
           {categories.map((value) => <option key={value} value={value}>{value}</option>)}

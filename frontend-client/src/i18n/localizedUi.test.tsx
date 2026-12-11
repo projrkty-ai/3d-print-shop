@@ -78,4 +78,63 @@ describe('localized customer UI', () => {
     expect(container.textContent).toContain('Głębokość');
     expect(container.querySelectorAll('input[type="number"]')).toHaveLength(3);
   });
+
+  it('localizes proof review and defect reporting without translating shop or customer text', async () => {
+    vi.doMock('../store/CartContext', () => ({ useCart: () => ({ addItem: vi.fn() }) }));
+    vi.doMock('../store/ProductsContext', () => ({ useProducts: () => ({ products: [], load: { status: 'ready' } }) }));
+    const { api } = await import('../api/client');
+    const { TrackOrderPage } = await import('../pages/TrackOrderPage');
+    const deliveredAt = new Date(Date.now() - 86_400_000).toISOString();
+    const track = vi.spyOn(api, 'trackOrder').mockResolvedValue({
+      number: 'PF-123', status: 'delivered', createdAt: deliveredAt, currency: 'USD', total: 10,
+      items: [{ productName: 'Original Vase', quantity: 2, lineTotal: 10 }],
+      workflow: {
+        revision: 3, proofRequired: true, defectWindowDays: 30, deliveredAt,
+        defectDeadline: new Date(Date.now() + 86_400_000).toISOString(),
+        proof: { version: 2, createdAt: deliveredAt, description: 'Shop proof notes',
+          decision: { version: 2, at: deliveredAt, outcome: 'approved' } },
+        defects: [{ id: 'defect-1', at: deliveredAt, line: 0, unit: 2, comment: 'Customer wording' }],
+      },
+    });
+    try {
+      await act(async () => root.render(<MemoryRouter><TrackOrderPage /></MemoryRouter>));
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      await act(async () => container.querySelectorAll('input').forEach((input, index) => {
+        setter.call(input, index === 0 ? 'PF-123' : 'A'.repeat(43));
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }));
+      await act(async () => container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+      const text = container.textContent ?? '';
+      expect(text).toContain('Sprawdź projekt personalizacji — wersja 2');
+      expect(text).toContain('Twoja decyzja dla tej wersji: zatwierdzono');
+      expect(text).toContain('Zgłoś wadę');
+      expect(text).toContain('liczba dni od doręczenia: 30');
+      expect(text).toContain('Numer sztuki');
+      expect(text).toContain('Wyślij prywatne zgłoszenie wady');
+      expect(text).toContain('pozycja 1, sztuka 2 — Customer wording');
+      expect(text).toContain('Shop proof notes');
+      expect(text).toContain('Original Vase');
+      for (const english of ['Report a defect', 'Unit number', 'Your decision', 'Review personalization proof']) {
+        expect(text).not.toContain(english);
+      }
+    } finally {
+      track.mockRestore();
+      vi.doUnmock('../store/CartContext');
+      vi.doUnmock('../store/ProductsContext');
+    }
+  });
+
+  it('reports personalization CSV problems in Polish while keeping the customer identifiers verbatim', async () => {
+    const { parsePersonalizationCsv } = await import('../utils/personalizationCsv');
+    const { defaultCustomization } = await import('../utils/customization');
+    const product = createSeedProducts()[0];
+    const base = defaultCustomization(product);
+    const rows = parsePersonalizationCsv('text,colorId\n,bogus-id', product, base);
+    expect(rows[0].errors).toContain('Tekst jest wymagany.');
+    expect(rows[0].errors).toContain('Identyfikator koloru „bogus-id” nie jest zatwierdzony.');
+    expect(() => parsePersonalizationCsv('name\nAnna', product, base)).toThrow('Użyj nagłówka text,colorId');
+    expect(() => parsePersonalizationCsv('text\n"Anna', product, base)).toThrow('Niezamknięte pole CSV w cudzysłowie.');
+    language = 'en';
+    expect(() => parsePersonalizationCsv('text\n"Anna', product, base)).toThrow('Unclosed quoted CSV field.');
+  });
 });

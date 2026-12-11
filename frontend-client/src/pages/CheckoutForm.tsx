@@ -94,7 +94,7 @@ export function CheckoutForm({ items, onPlaced, onCancel }: Props) {
           <input disabled={submitting} required type="email" value={customer.email} onChange={(e) => setField('email', e.target.value)} autoComplete="email" />
         </Field>
         <Field label={t("Phone (optional)")}>
-          <input disabled={submitting} type="tel" value={customer.phone} onChange={(e) => setField('phone', e.target.value)} autoComplete="tel" inputMode="tel" pattern="[+0-9 ()-]{5,40}" />
+          <input disabled={submitting} type="tel" value={customer.phone} onChange={(e) => setField('phone', e.target.value)} autoComplete="tel" inputMode="tel" pattern="\+?[0-9 \(\)\-]{5,40}" />
         </Field>
         <Field label={t("Address")} wide>
           <input disabled={submitting} required value={address.line1} onChange={(e) => setAddress('line1', e.target.value)} autoComplete="address-line1" />

@@ -61,3 +61,17 @@ export interface ManufacturingPackage {
   assets: (ManufacturingAsset & { base64: string })[];
   instructions: string;
 }
+
+/** What an administrator submits to POST /orders/:id/workflow; the sender adds the order revision. */
+export type WorkflowActionInput =
+  | { action: 'policy'; proofRequired: boolean; inspectionRequired: boolean; checklist: string[]; defectWindowDays: number }
+  | { action: 'proof'; description: string; image?: string }
+  | { action: 'inspection'; line: number; unit: number; checks: Inspection['checks']; outcome: Inspection['outcome']; evidence?: string }
+  | { action: 'remake'; defectId?: string; inspectionId?: string; reason: string;
+    specification: RemakeJob['specification']; proofVersion?: number }
+  | { action: 'remake-status'; id: string; status: Exclude<RemakeJob['status'], 'pending'>; note: string };
+
+/** What a guest with a tracking code submits to POST /orders/track/workflow; the sender adds the revision. */
+export type GuestActionInput =
+  | { action: 'proof'; version: number; outcome: NonNullable<OrderProof['decision']>['outcome']; comment?: string }
+  | { action: 'defect'; line: number; unit: number; comment: string; evidence?: string };

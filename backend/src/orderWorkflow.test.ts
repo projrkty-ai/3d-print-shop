@@ -5,7 +5,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from './app';
 import { openDatabase, releaseModelFile, seedProducts, type Collections } from './db';
-import type { Order, OrderInput } from './domain/types';
+import type { Order, OrderInput, WorkflowActionInput } from './domain/types';
 import { createOrder, previewOrder } from './orders';
 import { templateStl } from './templateGeometry';
 import { withCatalogMutation } from './catalogMutation';
@@ -37,9 +37,9 @@ beforeEach(async () => {
 async function patch(order: Order, status: Order['status'], correction = false, note?: string) {
   return mutateOrder(db, order.id, workflowOf(order).revision, (o, w) => patchOrder(o, w, { revision: w.revision, status, correction, note }));
 }
-async function action(order: Order, data: unknown) {
+async function action(order: Order, data: WorkflowActionInput) {
   const { workflowAction } = await import('./orderWorkflow');
-  const parsed = workflowAction.parse({ ...(data as object), revision: workflowOf(order).revision });
+  const parsed = workflowAction.parse({ ...data, revision: workflowOf(order).revision });
   return mutateOrder(db, order.id, parsed.revision, (o, w) => applyWorkflowAction(o, w, parsed));
 }
 describe('atomic operational workflow', () => {

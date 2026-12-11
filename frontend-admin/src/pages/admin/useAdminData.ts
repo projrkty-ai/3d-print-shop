@@ -1,5 +1,5 @@
 import { t } from '../../i18n';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type DependencyList } from 'react';
 import { ApiError } from '../../api/client';
 import { useAdminAuth } from '../../store/AdminAuthContext';
 
@@ -9,7 +9,7 @@ export type DataState<T> = { status: 'loading' } | { status: 'error'; message: s
  * Loads admin data and reloads when `deps` change. A 401 means the admin key stopped
  * working (e.g. ADMIN_TOKEN was changed), so the admin is signed out and asked again.
  */
-export function useAdminData<T>(fetcher: () => Promise<T>, deps: unknown[]) {
+export function useAdminData<T>(fetcher: () => Promise<T>, deps: DependencyList) {
   const { signOut } = useAdminAuth();
   const [state, setState] = useState<DataState<T>>({ status: 'loading' });
   const [version, setVersion] = useState(0);

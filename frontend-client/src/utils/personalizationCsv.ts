@@ -4,6 +4,7 @@ import { customizationEngravingErrors } from './validation';
 import { validateDimensions } from './sizing';
 import { includedProductPlates, plateParts } from './meshPlates';
 import { configurationFeatureErrors } from '../../../shared/domain/utils/productFeatures';
+import { t } from '../i18n';
 
 export const PERSONALIZATION_MAX_ROWS = 50;
 export const PERSONALIZATION_MAX_BYTES = 64 * 1024;
@@ -20,41 +21,41 @@ function parseCsv(input: string): string[][] {
         if (input[i + 1] === '"') { cell += '"'; i++; } else { quoted = false; closed = true; }
       } else cell += ch;
     } else if (ch === '"') {
-      if (cell || closed) throw new Error('Unexpected quote in CSV.');
+      if (cell || closed) throw new Error(t('Unexpected quote in CSV.'));
       quoted = true;
     } else if (ch === ',' || ch === '\n' || ch === '\r') {
       row.push(cell); cell = ''; closed = false;
       if (ch !== ',') {
         rows.push(row); row = [];
         if (ch === '\r' && input[i + 1] === '\n') i++;
-        if (rows.length > PERSONALIZATION_MAX_ROWS + 1) throw new Error('CSV exceeds 50 personalized units.');
+        if (rows.length > PERSONALIZATION_MAX_ROWS + 1) throw new Error(t('CSV exceeds 50 personalized units.'));
       }
     } else {
-      if (closed) throw new Error('Unexpected text after a quoted CSV field.');
+      if (closed) throw new Error(t('Unexpected text after a quoted CSV field.'));
       cell += ch;
     }
   }
-  if (quoted) throw new Error('Unclosed quoted CSV field.');
+  if (quoted) throw new Error(t('Unclosed quoted CSV field.'));
   if (cell || row.length || closed) { row.push(cell); rows.push(row); }
   return rows;
 }
 
 export function parsePersonalizationCsv(input: string, product: Product, base: Customization): PersonalizationRow[] {
-  if (new TextEncoder().encode(input).length > PERSONALIZATION_MAX_BYTES) throw new Error('CSV exceeds 64 KiB.');
+  if (new TextEncoder().encode(input).length > PERSONALIZATION_MAX_BYTES) throw new Error(t('CSV exceeds 64 KiB.'));
   const records = parseCsv(input.replace(/^\uFEFF/, ''));
   const header = records.shift()?.map((field) => field.trim().toLowerCase()) ?? [];
   if (header.length < 1 || header.length > 2 || header[0] !== 'text' || (header.length === 2 && header[1] !== 'colorid')) {
-    throw new Error('Use the header text,colorId (colorId is optional).');
+    throw new Error(t('Use the header text,colorId (colorId is optional).'));
   }
-  if (!records.length || records.length > PERSONALIZATION_MAX_ROWS) throw new Error('CSV must contain 1–50 personalized units.');
+  if (!records.length || records.length > PERSONALIZATION_MAX_ROWS) throw new Error(t('CSV must contain 1–50 personalized units.'));
   return records.map((fields, index) => {
     const [text = '', rawColor = ''] = fields;
     const colorId = rawColor.trim();
     const errors: string[] = [];
-    if (fields.length !== header.length) errors.push('Incorrect number of columns.');
-    if (!product.engraving.enabled) errors.push('This product does not support lettering.');
-    if (!text.trim()) errors.push('Text is required.');
-    if (colorId && !product.colors.some((color) => color.id === colorId)) errors.push(`Color ID "${colorId}" is not approved.`);
+    if (fields.length !== header.length) errors.push(t('Incorrect number of columns.'));
+    if (!product.engraving.enabled) errors.push(t('This product does not support lettering.'));
+    if (!text.trim()) errors.push(t('Text is required.'));
+    if (colorId && !product.colors.some((color) => color.id === colorId)) errors.push(t('Color ID "{value0}" is not approved.', { value0: colorId }));
     const appearance = { engravingText: text, ...(colorId && { colorId }) };
     const rootParts = colorId ? Object.fromEntries((product.mesh?.parts ?? []).map((part) => [part.key, colorId])) : { ...base.partColors };
     const plates = includedProductPlates(product);

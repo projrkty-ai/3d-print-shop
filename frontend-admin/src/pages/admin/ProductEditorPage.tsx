@@ -193,6 +193,10 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
   const [showSampleTexture, setShowSampleTexture] = useState(true);
   // A newly picked model file is only written to storage on save, so cancelling leaves nothing behind.
   const [pendingModelFile, setPendingModelFile] = useState<File | null>(null);
+  // The model card caches the bytes and analysis of the file it last read. Replacing the whole draft
+  // remounts it, so a discarded upload can never be reanalyzed into the restored product.
+  const [modelSession, setModelSession] = useState(0);
+  const resetModelSession = () => setModelSession((session) => session + 1);
   const imageVersion = useRef(0);
   useEffect(() => () => { imageVersion.current++; }, []);
 
@@ -431,6 +435,7 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
             setBase(structuredClone(recovery.base));
             setReselectModel(recovery.reselectModel);
             setPendingModelFile(null);
+            resetModelSession();
             setRecoveryEnabled(true);
             setConflict(productRevision(initial) !== recovery.baseRevision ? initial : null);
             setRecovery(null);
@@ -448,6 +453,7 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
           if (!window.confirm(t('Discard all unsaved product changes?'))) return;
           setDraft(structuredClone(initial)); setBase(structuredClone(initial));
           setPendingModelFile(null); setReselectModel(null); setConflict(null); setErrors([]);
+          resetModelSession();
           removeRecovery(); setRecovery(null);
         }}>{t('Discard unsaved changes')}</button>}
       </section>
@@ -467,6 +473,7 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
           if (!window.confirm(t('Reload the server version and discard all local edits?'))) return;
           setDraft(structuredClone(conflict)); setBase(structuredClone(conflict));
           setPendingModelFile(null); setReselectModel(null); setConflict(null); setErrors([]);
+          resetModelSession();
           removeRecovery(); setRecovery(null);
         }}>{t('Reload server version')}</button>
         <button type="button" className="btn btn--ghost" disabled={editingBusy} onClick={() => {
@@ -533,13 +540,14 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
               disabled={saving}
             />
             <div className="field" id="product-photo">
-              <span>{t("Product photo (optional)")}</span>
+              <span id="product-photo-label">{t("Product photo (optional)")}</span>
               <div className="image-field">
                 {draft.imageUrl && <img src={resolveAssetUrl(draft.imageUrl)} alt="" />}
                 <div>
                   <input
                     disabled={imageBusy}
                     type="url"
+                    aria-labelledby="product-photo-label"
                     placeholder={t('https://… or upload a file')}
                     value={draft.imageUrl.startsWith('data:') ? '' : draft.imageUrl}
                     onChange={(e) => set('imageUrl', e.target.value)}
@@ -560,6 +568,7 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
           </section>
 
           <ModelFileCard
+            key={modelSession}
             disabled={saving}
             onBusyChange={setModelBusy}
             mesh={draft.mesh}
@@ -861,7 +870,7 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
                       <select value={previewColor.id} onChange={(e) => setPreviewColorId(e.target.value)}>
                         {draft.colors.map((c) => (
                           <option key={c.id} value={c.id}>
-                            {c.name || '(unnamed)'}
+                            {c.name || t("(unnamed)")}
                           </option>
                         ))}
                       </select>

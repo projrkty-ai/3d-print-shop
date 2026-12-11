@@ -1,7 +1,7 @@
 import { t } from '../i18n';
 import type { OrderInput, PlacedOrder, PricingPreview, Product, ProductRating, ProductReview, SharedConfiguration, TrackedOrder } from '../types';
 import { API_BASE_URL, resolveAssetUrl } from './urls';
-import type { GuestOrderWorkflow } from '../../../shared/domain/orderWorkflow';
+import type { GuestActionInput, GuestOrderWorkflow } from '../../../shared/domain/orderWorkflow';
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string, readonly details: string[] = []) {
@@ -9,7 +9,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: object): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
@@ -40,7 +40,7 @@ export const api = {
   createOrder: (order: OrderInput) => request<PlacedOrder>('POST', '/orders', order),
   previewOrder: (order: OrderInput) => request<PricingPreview>('POST', '/orders/preview', order),
   trackOrder: (number: string, token: string) => request<TrackedOrder>('POST', '/orders/track', { number, token }),
-  orderWorkflow: (number: string, token: string, action: Record<string, unknown>) =>
+  orderWorkflow: (number: string, token: string, action: GuestActionInput & { revision: number }) =>
     request<GuestOrderWorkflow>('POST', '/orders/track/workflow', { ...action, number, token }),
   reorderItems: (number: string, token: string) =>
     request<OrderInput['items']>('POST', '/orders/track/reorder', { number, token }),

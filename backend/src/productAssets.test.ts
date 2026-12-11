@@ -1,4 +1,4 @@
-import { MongoClient } from 'mongodb';
+import { MongoClient, ObjectId } from 'mongodb';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -63,5 +63,41 @@ describe('product revisions and safe physical assets', () => {
     await request(app).put(`/api/products/${created.body.id}`).set(headers).send({ ...created.body, published: false }).expect(200);
     await request(app).get(`${path}/model.glb${query}`).expect(404);
     await request(app).get(`${path}/model.stl${query}`).expect(404);
+  });
+  it('rotates uploaded STL models into AR without mirroring them and reports a missing file', async () => {
+    // Right-angle corner at the origin: the apex sits above the front-left corner (STL front is -Y).
+    const points = { a: [0, 0, 0], b: [100, 0, 0], c: [0, 80, 0], apex: [0, 0, 40] };
+    const faces = [[points.a, points.c, points.b], [points.a, points.b, points.apex],
+      [points.a, points.apex, points.c], [points.b, points.c, points.apex]];
+    const stl = Buffer.alloc(84 + faces.length * 50);
+    stl.writeUInt32LE(faces.length, 80);
+    faces.forEach((face, i) => face.flat().forEach((value, j) => stl.writeFloatLE(value, 84 + i * 50 + 12 + j * 4)));
+    const upload = await request(app).post('/api/model-files').set(headers)
+      .set('Content-Type', 'application/octet-stream').set('X-File-Name', 'corner.stl').send(stl).expect(201);
+    const created = await request(app).post('/api/products').set(headers).send({
+      ...body(), template: undefined, name: 'Asymmetric corner', model: { widthMm: 100, depthMm: 80, heightMm: 40, volumeCm3: 53.3 },
+      mesh: { url: upload.body.url, format: 'stl', fileName: 'corner.stl', sizeBytes: stl.length, triangleCount: faces.length,
+        parts: [], plates: [], selectedPlates: [] },
+    }).expect(201);
+    const path = `/api/product-assets/${created.body.id}/model.glb?widthMm=100&depthMm=80&heightMm=40`;
+    const response = await request(app).get(path).buffer(true)
+      .parse((res, done) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => done(null, Buffer.concat(chunks)));
+      }).expect(200);
+    const glb: Buffer = response.body;
+    const positions = glb.subarray(20 + glb.readUInt32LE(12) + 8);
+    const vertices = Array.from({ length: positions.length / 12 }, (_, i) =>
+      [0, 4, 8].map((offset) => Number(positions.readFloatLE(i * 12 + offset).toFixed(4))));
+    const apex = vertices.find((vertex) => vertex[1] === 0.04);
+    // Left (-X), top (+Y) and front (+Z): a mirrored export would put the apex at the back.
+    expect(apex).toEqual([-0.05, 0.04, 0.04]);
+    expect(vertices).toContainEqual([0.05, 0, 0.04]);
+    expect(vertices).toContainEqual([-0.05, 0, -0.04]);
+
+    await db.modelFiles.delete(new ObjectId(upload.body.url.split('/').pop()));
+    const missing = await request(app).get(path).expect(404);
+    expect(missing.body.error).toBe('Model file not found.');
   });
 });

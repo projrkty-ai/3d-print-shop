@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, type ComponentProps } from 'react';
+import { act, useEffect, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -36,13 +36,18 @@ vi.mock('../../components/LazyProductPreview', () => ({
     <div data-preview={props.meshPlate ?? 'root'} data-plates={JSON.stringify(props.meshPlates)} data-layout={JSON.stringify(props.decorationLayout)} />
   ),
 }));
+const modelCard = vi.hoisted(() => ({ mounts: 0 }));
 vi.mock('./ModelFileCard', () => ({
-  ModelFileCard: ({ onPlateChanged, onLoaded }: ComponentProps<typeof ModelFileCard>) => (
+  ModelFileCard: ({ onPlateChanged, onLoaded }: ComponentProps<typeof ModelFileCard>) => {
+    // The real card caches the bytes of the file it last read for as long as it stays mounted.
+    useEffect(() => { modelCard.mounts++; }, []);
+    return (
     <div>
       <button type="button" onClick={() => onPlateChanged([1, 2], analysis)}>Reanalyze plates</button>
       <button type="button" onClick={() => onLoaded(new File(['3mf'], 'replacement.3mf'), '3mf', analysis)}>Replace model</button>
     </div>
-  ),
+    );
+  },
 }));
 
 let container: HTMLDivElement;
@@ -195,6 +200,21 @@ describe('admin decoration placement', () => {
     await click('Discard unsaved changes');
     expect(control('Name').value).toBe(product.name);
     expect(readRecovery(product.id)).toBeNull();
+  });
+
+  it('drops the cached replacement model when the draft is discarded, restored or reloaded', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await renderEditor();
+    const initialMounts = modelCard.mounts;
+    await click('Replace model');
+    await change('Name', 'Edited while replacing');
+    expect(modelCard.mounts).toBe(initialMounts);
+    await click('Discard unsaved changes');
+    expect(modelCard.mounts).toBe(initialMounts + 1);
+    await click('Reanalyze plates');
+    await click('Save product');
+    expect(updateProduct.mock.calls[0]?.[1].mesh).toMatchObject({ url: '/model.3mf', fileName: 'model.3mf' });
+    expect(modelCard.mounts).toBe(initialMounts + 1);
   });
 
   it('never treats a recovered blob model as a usable file or silently saves its omission', async () => {

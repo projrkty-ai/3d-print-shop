@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { MongoServerError, ObjectId } from 'mongodb';
+import { MongoServerError, ObjectId, type Filter } from 'mongodb';
 import { t } from '../i18n';
 import type { Product } from '../domain/types';
 import { uniqueSlug } from '../domain/utils/ids';
@@ -55,7 +55,7 @@ export function productsRouter(db: Collections, { isAdmin, requireAdmin }: Admin
     const query = productListQuery.parse(req.query);
     const admin = isAdmin(req);
     res.vary('Authorization').vary('Cookie');
-    const filter: Record<string, unknown> = admin ? {} : { published: true };
+    const filter: Filter<Product> = admin ? {} : { published: true };
     if (admin && query.published !== undefined) {
       filter.published = query.published === 'true';
     }
@@ -65,7 +65,7 @@ export function productsRouter(db: Collections, { isAdmin, requireAdmin }: Admin
     }
     if (query.category?.trim()) filter.category = query.category.trim();
     if (query.minPrice !== undefined || query.maxPrice !== undefined) {
-      const price: Record<string, number> = {};
+      const price: { $gte?: number; $lte?: number } = {};
       if (query.minPrice !== undefined) price.$gte = query.minPrice;
       if (query.maxPrice !== undefined) price.$lte = query.maxPrice;
       filter.basePrice = price;
