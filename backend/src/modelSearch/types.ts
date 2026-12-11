@@ -32,7 +32,7 @@ export interface SourceSummary {
   total: number | null;
   /** Whether the next page (`nextCursor`) continues this source. */
   hasMore: boolean;
-  /** The same search on the source's own website. */
+  /** The same search (or the popular models) on the source's own website. */
   searchUrl: string;
 }
 
@@ -51,6 +51,7 @@ export interface SourcePosition {
 export type SearchCursor = Partial<Record<ModelSource, SourcePosition>>;
 
 export interface ModelSearchPage {
+  /** Empty for the popular models. */
   query: string;
   results: ModelSearchResult[];
   sources: SourceSummary[];
@@ -86,6 +87,10 @@ export interface ModelSearchProvider {
   configured: boolean;
   searchUrl(query: string): string;
   search(query: string, options: ProviderSearchOptions): Promise<ProviderPage>;
+  /** Where the site's own website lists models to browse. */
+  popularUrl: string;
+  /** The site's most popular models of the last 7 days, most popular first, by the site's own measure. */
+  popular(options: ProviderSearchOptions): Promise<ProviderPage>;
   /** The project id in a link to this site's model page, or null when the link is not one. */
   projectId(url: URL): string | null;
   project(id: string, options: { signal: AbortSignal }): Promise<ProjectDetails>;

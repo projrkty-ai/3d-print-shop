@@ -3,9 +3,11 @@ import { api, ApiError } from '../api/client';
 import { LoadState } from '../components/LoadState';
 import { MODEL_SOURCE_LABELS, ModelSearchCard } from '../components/ModelSearchCard';
 import { emptyCustomer } from '../components/CustomerFields';
+import { OrderTracking } from '../components/OrderTracking';
 import { ReadyProductDialog } from '../components/ReadyProductDialog';
 import { t } from '../i18n';
-import type { Customer, ModelSearchResult, Order, ReadyProduct } from '../types';
+import { toLastOrder, useLastOrder } from '../store/LastOrderContext';
+import type { Customer, ModelSearchResult, PlacedOrder, ReadyProduct } from '../types';
 import { formatPrice } from '../utils/pricing';
 
 type Load = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; products: ReadyProduct[] };
@@ -28,8 +30,9 @@ export function ReadyToPrintPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [ordering, setOrdering] = useState(false);
   /** The last order sent, shown until another product is chosen. */
-  const [placed, setPlaced] = useState<{ order: Order; productId: string } | null>(null);
+  const [placed, setPlaced] = useState<{ order: PlacedOrder; productId: string } | null>(null);
   const [customer, setCustomer] = useState<Customer>(emptyCustomer);
+  const { setLastOrder } = useLastOrder();
   const orderButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -91,6 +94,7 @@ export function ReadyToPrintPage() {
                   ? t('With the changed materials we need to quote it first; we will email the price to {email}.', { email: confirmation.customer.email })
                   : t('We will print it for {price} and contact you at {email}.', { price: formatPrice(confirmation.price.total), email: confirmation.customer.email })}
               </p>
+              <OrderTracking order={confirmation} />
             </div>
           ) : (
             <p className="muted">{t('Pick a project on the left. The price covers printing as shown; no quote needed.')}</p>
@@ -127,6 +131,7 @@ export function ReadyToPrintPage() {
         <ReadyProductDialog product={selected} customer={customer} onCustomerChange={setCustomer} onClose={closeDialog}
           onPlaced={(order) => {
             setPlaced({ order, productId: selected.id });
+            setLastOrder(toLastOrder(order));
             setOrdering(false);
           }} />
       )}

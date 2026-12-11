@@ -1,9 +1,10 @@
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api/client';
 import { LOCALE, t } from '../i18n';
-import type { Customer, Order, ProjectDetails, ProjectFile, ProjectPrintSettings } from '../types';
+import type { Customer, PlacedOrder, ProjectDetails, ProjectFile, ProjectPrintSettings } from '../types';
+import { mayBePlaced, placeOrder } from '../store/checkoutKey';
 import type { ProjectOrderDraft } from '../utils/projectOrderDraft';
-import { CustomerFields, customerForApi, Field } from './CustomerFields';
+import { CustomerFields, customerForSubmission, ErrorBanner, Field } from './CustomerFields';
 import { Dialog } from './Dialog';
 import { MODEL_SOURCE_LABELS } from './ModelSearchCard';
 import { PrintSettingsEditor } from './PrintSettingsEditor';
@@ -25,7 +26,7 @@ interface Props {
   customer: Customer;
   onCustomerChange: (customer: Customer) => void;
   onClose: () => void;
-  onPlaced: (order: Order) => void;
+  onPlaced: (order: PlacedOrder) => void;
 }
 
 /** Second step of ordering a project: which models, how to print each one, and where to send it. */
@@ -34,6 +35,7 @@ export function ProjectOrderDialog({ details, draft, onChange, customer, onCusto
   const closeButton = useRef<HTMLButtonElement>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
+  const [uncertain, setUncertain] = useState(false);
   const { project, files } = details;
   const site = MODEL_SOURCE_LABELS[project.source];
   const listed = files.length > 0;
@@ -54,23 +56,26 @@ export function ProjectOrderDialog({ details, draft, onChange, customer, onCusto
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (listed && chosen.length === 0) {
+      setUncertain(false);
       setError(new ApiError(0, t('Select at least one model to print.')));
       return;
     }
     setSubmitting(true);
     setError(null);
     try {
-      const order = await api.createProjectOrder({
-        customer: customerForApi(customer),
+      const order = await placeOrder(`project:${project.source}:${project.id}`, (checkoutKey) => api.createProjectOrder({
+        checkoutKey,
+        customer: customerForSubmission(customer),
         project: { source: project.source, id: project.id, title: project.title, url: project.url, thumbnailUrl: project.thumbnailUrl, author: project.author },
         items: listed
           ? chosen.map((file) => ({ file: { id: file.id, name: file.name }, settings: cleanSettings(settingsFor(file)) }))
           : [{ file: null, settings: cleanSettings(draft.shared) }],
         sameSettingsForAll: sameForAll,
         notes: draft.notes.trim(),
-      });
+      }));
       onPlaced(order);
     } catch (err) {
+      setUncertain(mayBePlaced(err));
       setError(err instanceof ApiError ? err : new ApiError(0, t('Could not send the order.')));
       setSubmitting(false);
     }
@@ -155,16 +160,11 @@ export function ProjectOrderDialog({ details, draft, onChange, customer, onCusto
         <section className="project-dialog__section">
           <h3>{t('Contact and delivery')}</h3>
           <div className="checkout__grid">
-            <CustomerFields customer={customer} onChange={(update) => onCustomerChange(update(customer))} />
+            <CustomerFields customer={customer} disabled={submitting} onChange={(update) => onCustomerChange(update(customer))} />
           </div>
         </section>
 
-        {error && (
-          <div className="banner banner--error" role="alert">
-            <strong>{error.message}</strong>
-            {error.details.length > 0 && <ul>{error.details.map((d) => <li key={d}>{d}</li>)}</ul>}
-          </div>
-        )}
+        {error && <ErrorBanner message={error.message} details={error.details} uncertain={uncertain} />}
         <p className="muted">{t('No payment is taken now — we review every request and email you a quote.')}</p>
         <footer className="dialog__footer">
           <button type="button" className="btn btn--ghost" onClick={onClose} disabled={submitting}>{t('Cancel')}</button>

@@ -1,10 +1,7 @@
 import { formatNumber, t } from '../../i18n';
 import type { ProjectPricing } from '../../types';
 import { formatPrice } from '../../utils/pricing';
-import { formatDuration } from '../../utils/projectPricing';
-import { MATERIAL_LABELS } from './orderDisplay';
-
-export const durationUnits = () => ({ hours: t("h"), minutes: t("min") });
+import { formatDuration, MATERIAL_LABELS } from './orderDisplay';
 
 /** handling fee + print time × hourly rate + each material by weight = total, with the rates used. */
 export function PricingBreakdown({ pricing, caption }: { pricing: ProjectPricing; caption?: string }) {
@@ -19,7 +16,7 @@ export function PricingBreakdown({ pricing, caption }: { pricing: ProjectPricing
         </tr>
         <tr>
           <th scope="row">{t("Print time")}</th>
-          <td className="muted">{formatDuration(pricing.printMinutes, durationUnits())} × {t("{0}/h", formatPrice(pricing.hourlyRate))}</td>
+          <td className="muted">{formatDuration(pricing.printMinutes)} × {t("{0}/h", formatPrice(pricing.hourlyRate))}</td>
           <td>{formatPrice(pricing.printTimeCost)}</td>
         </tr>
         {pricing.filaments.map((line) => (

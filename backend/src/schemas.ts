@@ -1,15 +1,17 @@
 import { z } from 'zod';
-import { t } from './i18n';
+import { t, tText } from './i18n';
 import { CUSTOM_ORDER_MAX_FILES, MAX_QUANTITY } from './domain/config';
 import { TEMPLATE_LIMITS } from './domain/emailTemplates';
 import { PRINT_SETTINGS_LIMITS } from './domain/printSettings';
 import { PRINTER_LIMITS } from './domain/printers';
 import { SLICING_LIMITS } from './domain/utils/printVariants';
 import {
-  MAX_FILAMENTS, MODEL_SOURCES, ORDER_STATUSES, PRINT_MATERIALS, PROJECT_MATERIALS,
-  type Customer, type Customization, type MeasurementsInput, type OrderInput, type PrintSettings, type Product, type PrinterInput,
+  MAX_FILAMENTS, MODEL_SOURCES, ORDER_SOURCES, ORDER_STATUSES, PRINT_MATERIALS, PROJECT_MATERIALS,
+  type Customer, type Customization, type MeasurementsInput, type MeshFile, type OrderInput, type PrintSettings, type Product, type PrinterInput,
   type PrinterModelInput, type ProjectPrintChoice, type ProjectQuoteInput, type ProjectReviewInput, type UploadEstimateInput,
 } from './domain/types';
+import { upgradeMesh } from './storage/upgrades';
+import { isTrackingUrl } from '../../shared/domain/utils/trackingUrl';
 
 /**
  * Request schemas. They check structure and types; business rules (e.g. a fixed fee no
@@ -20,6 +22,22 @@ import {
 const id = z.string().trim().min(1).max(120);
 const hexColor = z.string().regex(/^#[0-9a-f]{6}$/i);
 const shortText = (max: number) => z.string().max(max);
+const listLimit = (max: number) => z.string().trim().regex(/^\d+$/).transform(Number)
+  .pipe(z.number().int().positive()).transform((value) => Math.min(max, value)).default(max);
+const priceFilter = z.string().trim().min(1).transform(Number).pipe(z.number().nonnegative()).optional();
+
+export const productListQuery = z.object({
+  limit: listLimit(100), cursor: id.optional(), search: shortText(200).optional(),
+  category: shortText(80).optional(), published: z.enum(['true', 'false']).optional(),
+  minPrice: priceFilter, maxPrice: priceFilter,
+  engraving: z.enum(['true', 'false']).optional(), texture: z.enum(['true', 'false']).optional(),
+  sort: z.enum(['featured', 'name', 'price-asc', 'price-desc']).default('featured'),
+}).refine((query) => query.minPrice === undefined || query.maxPrice === undefined || query.minPrice <= query.maxPrice);
+
+export const orderListQuery = z.object({
+  limit: listLimit(500), cursor: id.optional(), search: shortText(200).optional(),
+  status: z.enum(ORDER_STATUSES).optional(), source: z.enum(ORDER_SOURCES).optional(), view: z.literal('summary').optional(),
+});
 
 /** Print time and filament per material (value bounds are checked by validateProduct). */
 const sliceMeasurements = z.object({
@@ -49,7 +67,15 @@ const decorationLayout = z.object({
   }).optional(),
 });
 
-/** A model file (STL/3MF) of a product, with the editor's analysis of its parts and plates. */
+const engravingRegion = z.object({
+  widthMm: z.number().positive(), heightMm: z.number().positive(), minLetterMm: z.number().positive(),
+  evidence: shortText(2000), blocking: z.boolean(),
+});
+
+/**
+ * A model file (STL/3MF) of a product, with the editor's analysis of its parts and plates. Bodies of
+ * earlier editors (no plates, one chosen `plate`, plates without their own parts) are completed.
+ */
 const meshFile = z
   .object({
     url: z.string().max(500),
@@ -58,7 +84,6 @@ const meshFile = z
     sizeBytes: z.number().int().nonnegative(),
     triangleCount: z.number().int().nonnegative(),
     parts: z.array(meshPart).max(16),
-    // Defaults keep products saved before plate support valid.
     plates: z
       .array(z.object({
         id: z.number().int(),
@@ -66,16 +91,18 @@ const meshFile = z
         objectCount: z.number().int().nonnegative(),
         parts: z.array(meshPart).max(16).optional(),
         decorationLayout: decorationLayout.optional(),
+        engravingRegion: engravingRegion.optional(),
         model: z.object({
           widthMm: z.number().positive(), depthMm: z.number().positive(), heightMm: z.number().positive(),
           volumeCm3: z.number().nonnegative(),
         }).optional(),
       }))
       .max(200)
-      .default([]),
-    plate: z.number().int().nullable().default(null),
-    selectedPlates: z.array(z.number().int()).min(1).max(200).optional(),
+      .optional(),
+    plate: z.number().int().nullable().optional(),
+    selectedPlates: z.array(z.number().int()).max(200).optional(),
   })
+  .transform((mesh): MeshFile => upgradeMesh(mesh as MeshFile) ?? (mesh as MeshFile))
   .nullable();
 
 /** Sliced print variants per plate; values are checked by the shared validateProduct. */
@@ -119,6 +146,26 @@ const modelSpec = z.object({
 });
 
 const productFields = {
+  revision: z.number().int().positive().optional(),
+  engravingRegion: engravingRegion.optional(),
+  template: z.object({
+    kind: z.literal('organizer'), version: z.number().int().positive(),
+    minCompartments: z.number().int().min(1).max(20), maxCompartments: z.number().int().min(1).max(20),
+    wallMm: z.number().min(0.8),
+  }).optional(),
+  materialProfile: z.object({
+    name: shortText(120), reviewedAt: shortText(100), evidence: shortText(2000), limitations: shortText(2000),
+    maxTemperatureC: z.number(), outdoor: z.boolean(), finishes: z.array(shortText(100)).max(20),
+  }).optional(),
+  component: z.object({
+    family: shortText(120), version: z.number().int().positive(), role: z.enum(['base', 'lid', 'insert']),
+    compatibleRoles: z.array(z.enum(['base', 'lid', 'insert'])).max(3),
+    minScale: z.number().positive(), maxScale: z.number().positive(), evidence: shortText(2000),
+  }).optional(),
+  rights: z.object({
+    required: z.boolean(), designer: shortText(200), source: shortText(2000), license: shortText(200),
+    version: shortText(120), attribution: shortText(2000), authorizationEvidence: shortText(2000), reviewed: z.boolean(),
+  }).optional(),
   name: shortText(120),
   description: shortText(100_000),
   descriptionFormat: z.literal('html').optional(),
@@ -158,14 +205,12 @@ const productFields = {
       id,
       name: shortText(80),
       // Shop textures are drawn onto the preview canvas, which needs images served by the API itself.
-      url: z.string().max(500).regex(/^\/(?!\/)\S+$/, t('textureImageUrl')),
+      url: z.string().max(500).regex(/^\/(?!\/)[^\s\\]+$/, t('textureImageUrl')),
     })).max(50).optional(),
     allowCustom: z.boolean().optional(),
   }),
   decorationLayout: decorationLayout.optional(),
-  // Sliced print variants; values are checked by the shared validateProduct.
   slicing: plateSlicing,
-  // Range bounds are business rules, reported by the shared validateProduct.
   scaling: productScaling,
 };
 
@@ -196,20 +241,26 @@ const surfaceCustomization = z.object({
   extrudedSizeMm: z.number().optional(),
 });
 
-const customization = surfaceCustomization.extend({
+export const customization = surfaceCustomization.extend({
+  template: z.object({ version: z.number().int().positive(), compartments: z.number().int().min(1).max(20) }).optional(),
+  fitWith: z.object({
+    productId: id, revision: z.number().int().positive(),
+    dimensions: z.object({ widthMm: z.number().positive(), depthMm: z.number().positive(), heightMm: z.number().positive() }),
+  }).optional(),
   dimensions: z.object({ widthMm: z.number(), depthMm: z.number(), heightMm: z.number() }),
   plates: z.record(z.string().regex(/^-?\d+$/), surfaceCustomization).refine(
     (plates) => Object.keys(plates).length <= 200, t('plateLimit'),
-  ).optional(),
-}) satisfies z.ZodType<Customization>;
+  ).default({}),
+}) satisfies z.ZodType<Customization, unknown>;
 
 const required = (message: string, max: number) => z.string().trim().min(1, message).max(max);
 
-/** Contact and shipping details, the same for catalog checkout and print requests. */
+/** Contact and shipping details, the same for every order. */
 const customer = z.object({
   name: required(t('nameRequired'), 120),
   email: z.email(t('email')).max(200),
-  phone: z.string().trim().max(40).optional(),
+  phone: z.string().trim().regex(/^\+?[0-9 ()-]{5,40}$/u, t('phone'))
+    .refine((value) => value.replace(/\D/g, '').length >= 5, t('phone')).optional(),
   address: z.object({
     line1: required(t('addressRequired'), 200),
     line2: z.string().trim().max(200).optional(),
@@ -286,23 +337,27 @@ const customerProfile = z.object({
   scale: z.number(),
 }).strict();
 
-const customerNote = z.string().trim().max(2000).optional();
+/** What every order can carry besides its models. */
+const orderFields = {
+  customer,
+  customerNote: z.string().trim().max(2000).optional(),
+  checkoutKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
+};
 
 const catalogOrder = z.object({
   source: z.literal('catalog'),
-  customer,
-  customerNote,
+  ...orderFields,
   items: z
-    .array(z.object({ productId: id, customization, quantity: z.number().int().min(1).max(MAX_QUANTITY) }))
+    .array(z.object({ productId: id, customization, quantity: z.number().int().min(1).max(MAX_QUANTITY), batchId: id.optional() }))
     .min(1, t('emptyOrder'))
     .max(50),
+  pricingDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 });
 
 /** Files uploaded beforehand, each proven by the key its upload returned. */
 const uploadOrder = z.object({
   source: z.literal('upload'),
-  customer,
-  customerNote,
+  ...orderFields,
   items: z
     .array(z.object({
       fileId: z.string().regex(/^[0-9a-f]{24}$/),
@@ -332,8 +387,7 @@ const filamentChoices = z.array(z.object({ material: z.enum(PROJECT_MATERIALS), 
 /** A customer's request to print an external project. */
 const projectOrder = z.object({
   source: z.literal('project'),
-  customer,
-  customerNote,
+  ...orderFields,
   project: z.object({
     source: z.enum(MODEL_SOURCES),
     id: externalId,
@@ -364,8 +418,7 @@ const projectOrder = z.object({
 /** Sets of a Print on Demand product, with the customer's materials and colors. */
 const printOnDemandOrder = z.object({
   source: z.literal('printOnDemand'),
-  customer,
-  customerNote,
+  ...orderFields,
   productId: id,
   sets: z.number().int().min(1).max(MAX_QUANTITY),
   items: z.array(z.object({ fileId: externalId.nullable(), filaments: filamentChoices }).strict()).max(200).optional(),
@@ -376,10 +429,14 @@ const printOnDemandOrder = z.object({
  * Body of POST /api/orders: the customer and note like every order, and the models from one source.
  * A body without `source` is a catalog checkout (as older storefronts send it).
  */
+const withSource = (body: unknown) => (body && typeof body === 'object' && !('source' in body) ? { ...body, source: 'catalog' } : body);
 export const orderInput = z.preprocess(
-  (body) => (body && typeof body === 'object' && !('source' in body) ? { ...body, source: 'catalog' } : body),
+  withSource,
   z.discriminatedUnion('source', [catalogOrder, uploadOrder, projectOrder, printOnDemandOrder]),
 ) satisfies z.ZodType<OrderInput, unknown>;
+
+/** Body of POST /api/orders/preview: a catalog checkout to show its price before it is placed. */
+export const catalogOrderInput = z.preprocess(withSource, catalogOrder);
 
 type Body = Record<string, unknown>;
 const asBody = (value: unknown): Body => (value && typeof value === 'object' ? value as Body : {});
@@ -418,21 +475,40 @@ const queueInput = z.object({
   printMinutes: z.number({ error: t('queuePrintMinutes') }).int(t('queuePrintMinutes')).min(1, t('queuePrintMinutes')).max(60 * 24 * 60, t('queuePrintMinutes')).optional(),
 }).strict();
 
-/** Body of PATCH /api/orders/:id — what an admin may change after an order is placed. */
+const revision = z.number().int().nonnegative().optional();
+
+/**
+ * Body of PATCH /api/orders/:id — what an admin may change after an order is placed. With the
+ * `revision` the admin saw, an order changed by someone else in the meantime is refused.
+ */
 export const orderUpdate = z
   .object({
+    revision,
+    expectedRevision: revision,
     status: z.enum(ORDER_STATUSES),
     adminNote: z.string().max(5000),
+    trackingUrl: z.string().trim().max(2000).refine((value) => value === '' || isTrackingUrl(value), t('trackingUrl')),
     price: z.number({ error: t('quotedPrice') }).min(0, t('quotedPrice')).max(1_000_000).nullable(),
     queue: queueInput,
+    correction: z.boolean(),
+    reason: z.string().trim().max(5000),
     ...notification,
   })
   .partial()
-  .refine((value) => Object.keys(value).length > 0, t('emptyUpdate'));
+  .refine((value) => value.revision === undefined || value.expectedRevision === undefined || value.revision === value.expectedRevision, tText('Conflicting order revisions.'))
+  .refine(({ revision: _revision, expectedRevision: _expected, ...changes }) => Object.keys(changes).length > 0, t('emptyUpdate'))
+  .transform(({ revision: sent, expectedRevision, ...changes }) => ({ ...changes, revision: sent ?? expectedRevision }));
+
+/** Query of DELETE /api/orders/:id/print-job. */
+export const printJobQuery = z.object({
+  notify: z.string().optional().transform((value) => value === 'true'),
+  revision: z.string().regex(/^\d+$/).transform(Number).optional(),
+});
 
 /** Body of PUT /api/orders/:id/items/:index/review: the shop's measurements of one copy, possibly as sliced. */
 export const itemReviewInput = measurementsInput.extend({
   sliced: measurementsInput.extend({ slicedAt: z.string().max(40) }).strict().optional(),
+  revision,
 }).strict();
 
 /** Body of POST /api/uploads/estimate (the former /custom-orders/estimate sent `files` and `parts`). */

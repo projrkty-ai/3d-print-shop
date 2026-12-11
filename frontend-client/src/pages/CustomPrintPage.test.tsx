@@ -6,8 +6,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import type { ProductPreview } from '../components/ProductPreview';
+import { placedOrder } from '../testing';
 import type { SliceSettings } from '../slicer/protocol';
-import type { CustomOrderInput, Order, PrintSettings } from '../types';
+import type { CustomOrderInput, PlacedOrder, PrintSettings } from '../types';
 
 /** What the storefront sends to place the order: the models of one source, with estimates per color part. */
 type Placed = Omit<CustomOrderInput, 'files'> & {
@@ -97,9 +98,9 @@ let created: Placed[];
 /** Replies to POST /api/orders in turn; the last one repeats. */
 let createReplies: (() => Response)[];
 
-const placed = (input: Placed): Order => ({
+const placed = (input: Placed): PlacedOrder => placedOrder({
   id: 'request-1', number: 'CP-261101-ABCD', status: 'received', source: 'upload', customer: input.customer, customerNote: input.customerNote ?? '', currency: 'USD',
-  items: input.items.map(({ quantity }) => ({ model: { source: 'upload' }, quantity, unitPrice: null, lineTotal: null })),
+  items: input.items.map(({ quantity }) => ({ model: { source: 'upload', fileId: 'a'.repeat(24), fileName: 'vase.stl', format: 'stl', sizeBytes: 1 }, quantity, unitPrice: null, lineTotal: null })),
   price: { mode: 'quote', handlingFee: 5, estimated: null, reviewed: null, total: null },
   createdAt: '2026-11-01T10:00:00.000Z', updatedAt: '2026-11-01T10:00:00.000Z',
 });
@@ -145,6 +146,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  sessionStorage.clear();
   history.replaceState(null, '', '/');
   vi.unstubAllGlobals();
 });
@@ -258,7 +260,7 @@ describe('print your own model', () => {
     const upload = fetchMock.mock.calls.find(([url]) => url === '/api/uploads')!;
     expect(upload[1]).toMatchObject({ method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': 'vase.stl' } });
     expect(created).toEqual([{
-      source: 'upload',
+      source: 'upload', checkoutKey: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
       customer: {
         name: 'Anna Nowak', email: 'anna@example.com',
         address: { line1: 'Długa 1', city: 'Kraków', postalCode: '30-001', country: 'Poland' },
@@ -477,6 +479,41 @@ describe('print your own model', () => {
     await until(() => container.textContent!.includes('CP-261101-ABCD'), 'the confirmation');
     expect(uploads).toBe(1);
     expect(created).toHaveLength(2);
+  });
+
+  it('recovers the order and its tracking code when the confirmation was lost, without ordering twice', async () => {
+    createReplies = [
+      () => { throw new TypeError('Failed to fetch'); },
+      () => Response.json(placed(created.at(-1)!), { status: 201 }),
+    ];
+    await prepareRequest();
+    await fillContact();
+    await submit();
+    await until(() => !!$('.banner--error'), 'the error');
+    expect($('.banner--error')?.textContent).toContain("it won't be ordered twice");
+    await submit();
+    await until(() => container.textContent!.includes('CP-261101-ABCD'), 'the confirmation');
+    expect(uploads).toBe(1);
+    expect(new Set(created.map((input) => input.checkoutKey)).size).toBe(1);
+    // The code is on the confirmation once, and stays on every page after leaving it.
+    expect(container.textContent!.split('T'.repeat(43))).toHaveLength(2);
+    await act(async () => $<HTMLAnchorElement>('.header__nav a[href="/cart"]')!.click());
+    expect($('.banner--success')?.textContent).toContain('T'.repeat(43));
+    expect(container.textContent).toContain('Your cart is empty');
+
+    // The next request is a new order.
+    expect(sessionStorage.getItem('printforge.checkoutKey:upload')).toBeNull();
+  });
+
+  it('keeps the models when an earlier attempt had already been ordered with other details', async () => {
+    createReplies = [() => Response.json({ ...placed(created.at(-1)!), changesIgnored: true }, { status: 201 })];
+    await prepareRequest();
+    await fillContact();
+    await submit();
+    await until(() => container.textContent!.includes('CP-261101-ABCD'), 'the confirmation');
+    expect($('.order-confirmation')?.textContent).toContain('placed by your earlier attempt');
+    await act(async () => button('Send another model')!.click());
+    expect($('.model-row')?.textContent).toContain('vase.stl');
   });
 
   it('uploads the files again when the shop no longer has the earlier uploads', async () => {

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import type { AdminAuth } from '../auth';
+import { withCatalogMutation } from '../catalogMutation';
 import { PRINT_MATERIALS, type AdminProjectProduct, type Order, type PricingSettings, type PrintMaterial, type PrintMeasurements, type ProjectProduct, type PublicProjectProduct } from '../domain/types';
 import { DEFAULT_PRICING, setPrice } from '../domain/utils/projectPricing';
 import { defaultPrint, projectPrintErrors, projectPrintOptions, projectSetPricing, quoteProject } from '../domain/utils/projectPrint';
@@ -10,6 +11,7 @@ import type { ModelSearch } from '../modelSearch';
 import { createOrder } from '../orders';
 import { legacyPrintOnDemandOrderInput, projectProductCreate, projectProductUpdate, projectQuoteInput } from '../schemas';
 import { releaseModelFile, type Storage } from '../storage';
+import { assertModelUrl } from './modelFiles';
 import { legacyPrintOnDemandOrderResponse } from './legacyOrders';
 
 /**
@@ -31,10 +33,8 @@ export function publicProjectProduct(product: ProjectProduct, settings: PricingS
   };
 }
 
-/** Uploaded print files must come from this API; other URLs are site paths or https. */
 function assertPrintFile(product: ProjectProduct) {
-  const url = product.mesh?.url;
-  if (url && !/^(\/|https:\/\/)/.test(url)) throw new HttpError(400, t('productProblems'), [t('modelUrl')]);
+  assertModelUrl(product.mesh?.url);
   const problems = projectPrintErrors(product);
   if (problems.length > 0) throw new HttpError(400, t('productProblems'), problems);
 }
@@ -109,7 +109,7 @@ export function projectProductsRouter(db: Storage, modelSearch: ModelSearch, { i
    * Title, description, publication, the measurements, and the print file with its scaling and
    * sliced print variants can change (and with them the price).
    */
-  router.patch('/:id', requireAdmin, async (req, res) => {
+  router.patch('/:id', requireAdmin, async (req, res) => withCatalogMutation(db, async () => {
     const changes = projectProductUpdate.parse(req.body);
     const existing = await db.projectProducts.get(String(req.params.id));
     if (!existing) throw notFound('Project product');
@@ -118,14 +118,14 @@ export function projectProductsRouter(db: Storage, modelSearch: ModelSearch, { i
     await db.projectProducts.replace(product);
     if (existing.mesh?.url !== product.mesh?.url) await releaseModelFile(db, existing.mesh?.url);
     res.json(adminProjectProduct(product, await rates()));
-  });
+  }));
 
-  router.delete('/:id', requireAdmin, async (req, res) => {
+  router.delete('/:id', requireAdmin, async (req, res) => withCatalogMutation(db, async () => {
     const existing = await db.projectProducts.get(String(req.params.id));
     if (!existing || !(await db.projectProducts.delete(existing.id))) throw notFound('Project product');
     await releaseModelFile(db, existing.mesh?.url);
     res.status(204).end();
-  });
+  }));
 
   /** The price of an order before it is placed: the chosen print variants, scale and number of sets. */
   router.post('/:id/quote', async (req, res) => {
@@ -143,6 +143,7 @@ export function projectProductsRouter(db: Storage, modelSearch: ModelSearch, { i
    */
   router.post('/:id/orders', async (req, res) => {
     const order = await createOrder(db, modelSearch, legacyPrintOnDemandOrderInput(String(req.params.id)).parse(req.body));
+    res.setHeader('Cache-Control', 'no-store');
     res.status(201).location(`/api/orders/${order.id}`).json(legacyPrintOnDemandOrderResponse(order));
   });
 

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { PrintSettings } from '../types';
-import { partShares } from './customModel';
-import { partGrams } from './customSlicing';
+import { partGrams } from './modelParts';
+import { partShares } from './partGeometry';
 import { PART_ATTRIBUTE } from './mesh';
 import { nearestColor, offeredPresets, profileFacts, resolveOptions, resolveProfile, SINGLE_PART_KEY, type ModelPart } from './printOptions';
 

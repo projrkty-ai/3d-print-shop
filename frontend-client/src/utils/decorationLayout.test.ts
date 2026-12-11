@@ -11,7 +11,7 @@ describe('administrator decoration layouts', () => {
     const product = createSeedProducts()[0];
     expect(decorationLayoutFor(product)).toBeUndefined();
     product.decorationLayout = { text: { ...DEFAULT_TEXT_LAYOUT, centerX: 20 } };
-    const plate = { id: 1, name: 'Base', objectCount: 1 };
+    const plate = { id: 1, name: 'Base', objectCount: 1, parts: [] };
     expect(decorationLayoutFor(product, plate)).toBeUndefined();
     expect(decorationLayoutFor(product)).toEqual(product.decorationLayout);
   });
@@ -33,8 +33,8 @@ describe('administrator decoration layouts', () => {
     })).toEqual([]);
     const product = createSeedProducts()[0];
     product.mesh = {
-      url: '/model.3mf', format: '3mf', fileName: 'model.3mf', sizeBytes: 1, triangleCount: 1, parts: [], plate: 1,
-      plates: [{ id: 1, name: 'Lid', objectCount: 1, decorationLayout: { texture: { ...DEFAULT_TEXTURE_LAYOUT, height: 0 } } }],
+      url: '/model.3mf', format: '3mf', fileName: 'model.3mf', sizeBytes: 1, triangleCount: 1, parts: [], selectedPlates: [1],
+      plates: [{ id: 1, name: 'Lid', objectCount: 1, parts: [], decorationLayout: { texture: { ...DEFAULT_TEXTURE_LAYOUT, height: 0 } } }],
     };
     expect(validateProduct(product)).toContain('Lid: Texture height must be between 1 and 100%.');
   });

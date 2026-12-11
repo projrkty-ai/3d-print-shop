@@ -1,20 +1,8 @@
 import type { FilamentType, UploadModel } from '../types';
+import type { ModelPart } from './modelParts';
 
 /** An uploaded model of an order with its copies. */
 export type UploadFile = UploadModel & { quantity: number };
-
-/** Part key of models without colors of their own (as the storefront names it). */
-export const SINGLE_PART_KEY = 'model';
-
-/** A color part of a customer's model, as read in the browser. */
-export interface ModelPart {
-  key: string;
-  name: string;
-  /** The part's color in the file (#rrggbb), or null when the file has none. */
-  fileColor: string | null;
-  /** Share of the model's material, estimated from surface area; the shares add up to 1. */
-  share: number;
-}
 
 export interface Estimate {
   /** Filament used by one copy, in grams. */
@@ -24,16 +12,6 @@ export interface Estimate {
 }
 
 type PricedFilament = Pick<FilamentType, 'pricePerKg' | 'densityGPerCm3'>;
-
-/** Layer heights a nozzle can print: from a quarter of its diameter to 0.8 × its diameter (as the server checks). */
-export function layerHeightRange(diameterMm: number): { min: number; max: number } {
-  return { min: diameterMm / 4, max: diameterMm * 0.8 };
-}
-
-export function layerFitsNozzle(heightMm: number, diameterMm: number): boolean {
-  const { min, max } = layerHeightRange(diameterMm);
-  return heightMm >= min - 1e-9 && heightMm <= max + 1e-9;
-}
 
 /**
  * Price of one copy: the model's solid volume in kilograms of each part's filament (split by the

@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../../api/client';
-import type { Printer, PrinterModelWithPrinters } from '../../types';
+import type { PrinterModelWithPrinters, PrinterWithModel } from '../../types';
 import { AdminPrintersPage } from './AdminPrintersPage';
 
 const auth = vi.hoisted(() => ({ signOut: () => undefined }));
@@ -23,11 +23,11 @@ const A1: PrinterModelWithPrinters = {
   ...U1, id: 'a1', name: 'Bambu Lab A1 mini', manufacturer: 'Bambu Lab', plate: { widthMm: 180, depthMm: 180, heightMm: 180 }, printers: [{ id: 'p2', name: 'A1-01' }], profiles: null,
 };
 const modelOf = ({ printers: _printers, ...model }: PrinterModelWithPrinters) => model;
-const U1_01: Printer = {
+const U1_01: PrinterWithModel = {
   id: 'p1', name: 'U1-01', modelId: 'u1', model: modelOf(U1), location: 'Room 2, rack B', notes: '',
   createdAt: '2026-11-01T10:00:00.000Z', updatedAt: '2026-11-01T10:00:00.000Z', queue: { length: 0, nextStart: '2026-11-10T10:00:00.000Z' },
 };
-const A1_01: Printer = {
+const A1_01: PrinterWithModel = {
   ...U1_01, id: 'p2', name: 'A1-01', modelId: 'a1', model: modelOf(A1), location: '', notes: 'Spare', queue: { length: 2, nextStart: '2026-11-10T15:00:00.000Z' },
 };
 

@@ -3,16 +3,15 @@ import { useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router';
 import { api } from '../../api/client';
 import { LoadState } from '../../components/LoadState';
-import { ORDER_SOURCES, ORDER_STATUSES, type Order, type OrderSource, type OrderStatus } from '../../types';
+import { ORDER_SOURCES, ORDER_STATUSES, type OrderSource, type OrderStatus, type OrderSummary } from '../../types';
 import { formatPrice } from '../../utils/pricing';
-import { itemLabel } from './OrderMeasurements';
-import { formatDateTime, formatOrderPrice, ORDER_SOURCE_LABELS, OrderSourceBadge, OrderStatusBadge, STATUS_LABELS, totalCopies } from './orderDisplay';
+import { formatDateTime, formatOrderPrice, itemLabel, ORDER_SOURCE_LABELS, OrderSourceBadge, OrderStatusBadge, STATUS_LABELS, totalCopies } from './orderDisplay';
 import { useAdminData } from './useAdminData';
 
 /** What the order prints, in a few words: the products, files or project. */
-const contents = (order: Order) => (order.project ? order.project.title : order.items.map((item) => itemLabel(item.model, order)).join(', '));
+const contents = (order: OrderSummary) => (order.project ? order.project.title : order.items.map((item) => itemLabel(item.model, order)).join(', '));
 
-function matches(order: Order, query: string): boolean {
+function matches(order: OrderSummary, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
   return [order.number, order.customer.name, order.customer.email, contents(order)].some((field) => field.toLowerCase().includes(q));
@@ -70,6 +69,7 @@ export function AdminOrdersPage() {
           type="search"
           className="admin__search"
           placeholder={t("Search by order number, name, email or model…")}
+          aria-label={t("Search by order number, name, email or model…")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -129,7 +129,7 @@ export function AdminOrdersPage() {
               {orders.length === 0 && (
                 <tr>
                   <td colSpan={7} className="muted admin-table__empty">
-                    {state.data.length === 0 ? t("No orders yet.") : t("No orders match your search.")}
+                    {state.data.length === 0 && !status && !source && !query.trim() ? t("No orders yet.") : t("No orders match your search.")}
                   </td>
                 </tr>
               )}

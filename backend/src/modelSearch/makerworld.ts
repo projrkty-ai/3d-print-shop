@@ -3,7 +3,7 @@ import {
   countOf, fetchBinary, fetchJson, firstString, hasMoreResults, idString, imageUrl, isNsfw, isRecord, onDomain, plainText, siteLink,
   UpstreamError,
 } from './normalize';
-import type { FetchFn, ModelSearchProvider, ModelSearchResult } from './types';
+import type { FetchFn, ModelSearchProvider, ModelSearchResult, ProviderPage, ProviderSearchOptions } from './types';
 
 /**
  * MakerWorld has no documented public API; these are the JSON search endpoints used by its website,
@@ -13,6 +13,9 @@ const ENDPOINTS = [
   'https://makerworld.com/api/v1/search-service/select/design2',
   'https://makerworld.com/api/v1/search-service/select/design',
 ];
+
+/** Designs published in the last 7 days, most downloaded first (the website's own filter and order). */
+const POPULAR = { orderBy: 'downloadCount', designCreateSince: '7' };
 
 /** The hit list and the reported total, wherever this endpoint puts them. */
 function pageOf(body: unknown): { hits: unknown[]; total: number | null } | null {
@@ -83,8 +86,39 @@ interface Options {
 }
 
 export function makerWorldProvider({ fetch: fetchFn = fetch, token }: Options = {}): ModelSearchProvider {
-  /** The endpoint that last answered; new searches start with it. */
+  /** The endpoint that last answered; new lists start with it. */
   let preferred = 0;
+
+  /** One page of designs matching the filter. */
+  async function list(filter: Record<string, string>, { limit, signal, position }: ProviderSearchOptions): Promise<ProviderPage> {
+    const offset = position?.offset ?? 0;
+    const params = new URLSearchParams({ ...filter, limit: String(limit), offset: String(offset) });
+    // Later pages continue with the endpoint that answered the first one.
+    const order = position ? [position.variant ?? 0] : [preferred, ...ENDPOINTS.keys()].filter((index, i, all) => all.indexOf(index) === i);
+    let lastError: unknown = new UpstreamError('Unexpected MakerWorld search response');
+    for (const index of order) {
+      const endpoint = ENDPOINTS[index];
+      if (!endpoint) break;
+      try {
+        const page = pageOf(await fetchJson(fetchFn, `${endpoint}?${params}`, { signal }));
+        if (page) {
+          preferred = index;
+          const loaded = offset + page.hits.length;
+          return {
+            results: page.hits.map(toResult).filter((result): result is ModelSearchResult => result !== null).slice(0, limit),
+            total: page.total,
+            next: hasMoreResults(loaded, page.hits.length, limit, page.total) ? { variant: index, offset: loaded } : null,
+          };
+        }
+        lastError = new UpstreamError(`Unexpected MakerWorld search response from ${endpoint}`);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        lastError = error;
+      }
+    }
+    throw lastError;
+  }
+
   return {
     source: 'makerworld',
     label: 'MakerWorld',
@@ -123,33 +157,8 @@ export function makerWorldProvider({ fetch: fetchFn = fetch, token }: Options = 
       const downloaded = await fetchBinary(fetchFn, link, { signal, maxBytes });
       return { ...downloaded, fileName: firstString(answer.name, answer.fileName) ?? downloaded.fileName };
     },
-    async search(query, { limit, signal, position }) {
-      const offset = position?.offset ?? 0;
-      const params = new URLSearchParams({ keyword: query, limit: String(limit), offset: String(offset) });
-      // Later pages continue with the endpoint that answered the first one.
-      const order = position ? [position.variant ?? 0] : [preferred, ...ENDPOINTS.keys()].filter((index, i, all) => all.indexOf(index) === i);
-      let lastError: unknown = new UpstreamError('Unexpected MakerWorld search response');
-      for (const index of order) {
-        const endpoint = ENDPOINTS[index];
-        if (!endpoint) break;
-        try {
-          const page = pageOf(await fetchJson(fetchFn, `${endpoint}?${params}`, { signal }));
-          if (page) {
-            preferred = index;
-            const loaded = offset + page.hits.length;
-            return {
-              results: page.hits.map(toResult).filter((result): result is ModelSearchResult => result !== null).slice(0, limit),
-              total: page.total,
-              next: hasMoreResults(loaded, page.hits.length, limit, page.total) ? { variant: index, offset: loaded } : null,
-            };
-          }
-          lastError = new UpstreamError(`Unexpected MakerWorld search response from ${endpoint}`);
-        } catch (error) {
-          if (signal.aborted) throw error;
-          lastError = error;
-        }
-      }
-      throw lastError;
-    },
+    search: (query, options) => list({ keyword: query }, options),
+    popularUrl: `https://makerworld.com/en/3d-models?${new URLSearchParams(POPULAR)}`,
+    popular: (options) => list(POPULAR, options),
   };
 }

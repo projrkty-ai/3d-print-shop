@@ -1,9 +1,11 @@
 import { filamentSlots } from '../domain/orderPricing';
+import { ORDER_STATUSES } from '../domain/types';
 import type {
-  CatalogModel, ExternalProject, ItemReview, LogEntry, Order, OrderItem, OrderStatus, PrintMeasurements, PrintOnDemandModel, ProjectOrderItem,
+  CatalogModel, ExternalProject, ItemReview, LogEntry, MeshFile, Order, OrderItem, OrderStatus, PrintMeasurements, PrintOnDemandModel, ProjectOrderItem,
   ProjectPricing, ProjectPrintSettings, ProjectProduct, UploadModel,
 } from '../domain/types';
-import { DEFAULT_PRICING } from '../domain/utils/projectPricing';
+import { DEFAULT_PRICING } from '../domain/utils/pricing';
+import type { OrderSecrets } from './types';
 
 type Document = Record<string, unknown>;
 
@@ -48,6 +50,30 @@ function upgradeProjectOrder(document: Document): Document | null {
   return changed ? order : null;
 }
 
+/**
+ * Completes a model file saved by earlier versions: before plate support, with one chosen `plate`
+ * instead of `selectedPlates`, or with plates without their own color parts (they use every part of
+ * the file). Null when nothing is missing.
+ */
+export function upgradeMesh(mesh: MeshFile | null | undefined): MeshFile | null {
+  if (!mesh) return null;
+  const { plate, ...stored } = mesh as Omit<MeshFile, 'plates' | 'selectedPlates'> & {
+    plate?: number | null; plates?: (Omit<MeshFile['plates'][number], 'parts'> & Partial<MeshFile['plates'][number]>)[]; selectedPlates?: number[];
+  };
+  if (plate === undefined && stored.selectedPlates && stored.plates?.every((entry) => entry.parts)) return null;
+  return {
+    ...stored,
+    plates: (stored.plates ?? []).map((entry) => ({ ...entry, parts: entry.parts ?? stored.parts ?? [] })),
+    selectedPlates: stored.selectedPlates ?? (typeof plate === 'number' ? [plate] : []),
+  };
+}
+
+/** The same for a whole product, of the catalog or Print on Demand. */
+export function upgradeProductMesh<T extends { mesh?: MeshFile | null }>(product: T): T | null {
+  const mesh = upgradeMesh(product.mesh);
+  return mesh && { ...product, mesh };
+}
+
 /** Products first stored a price snapshot (`pricing`); now only the measurements, priced on demand. */
 export function upgradeProjectProduct(document: Document): ProjectProduct | null {
   if (document.measurements || !document.pricing) return null;
@@ -67,7 +93,8 @@ const LEGACY_STATUSES: Record<string, OrderStatus> = {
   approved: 'quoted', quoted: 'quoted', accepted: 'accepted', paid: 'paid',
   printing: 'printing', shipped: 'shipped', delivered: 'delivered', rejected: 'rejected', cancelled: 'cancelled',
 };
-const status = (value: unknown): OrderStatus => LEGACY_STATUSES[String(value)] ?? 'received';
+const status = (value: unknown): OrderStatus =>
+  LEGACY_STATUSES[String(value)] ?? ORDER_STATUSES.find((current) => current === value) ?? 'received';
 
 /** Whether an order document already has the unified shape. */
 export const isUnifiedOrder = (document: Document) => typeof document.source === 'string' && typeof document.price === 'object' && document.price !== null;
@@ -125,20 +152,48 @@ const common = (document: Document) => ({
   updatedAt: document.updatedAt as string,
 });
 
-/** A catalog order saved before orders were unified: its items become catalog models, its total the fixed price. */
+type LegacyCatalogItem = Document & { quantity: number; unitPrice: number; lineTotal: number };
+
+const catalogItem = ({ quantity, unitPrice, lineTotal, ...model }: LegacyCatalogItem): OrderItem => ({
+  model: { source: 'catalog', ...(model as unknown as Omit<CatalogModel, 'source'>) },
+  quantity, unitPrice, lineTotal,
+});
+
+/** Workflow records of catalog orders: the statuses in their history and the items of remakes changed too. */
+function upgradeWorkflow(workflow: NonNullable<Order['workflow']>): NonNullable<Order['workflow']> {
+  return {
+    ...workflow,
+    history: workflow.history.map((event) => ({ ...event, from: status(event.from), to: status(event.to) })),
+    remakes: workflow.remakes.map((remake) => ({
+      ...remake, items: remake.items.map((item) => ('model' in item ? item : catalogItem(item as LegacyCatalogItem))),
+    })),
+  };
+}
+
+/**
+ * A catalog order saved before orders were unified: its items become catalog models, its total the
+ * fixed price. Workflow records, pinned files, payment and tracking link are kept; the secrets of
+ * such a document are read with `orderSecrets`.
+ */
 export function upgradeCatalogOrder(document: Document): Order {
-  const items = (document.items as (Record<string, unknown> & { quantity: number; unitPrice: number; lineTotal: number })[]).map(
-    ({ quantity, unitPrice, lineTotal, ...model }): OrderItem => ({
-      model: { source: 'catalog', ...(model as Omit<CatalogModel, 'source'>) },
-      quantity, unitPrice, lineTotal,
-    }),
-  );
+  const { payment, trackingUrl, workflow } = document as Partial<Order>;
   return {
     ...common(document),
     source: 'catalog',
     customerNote: (document.customerNote as string | undefined) ?? '',
-    items,
+    items: (document.items as LegacyCatalogItem[]).map(catalogItem),
     price: { mode: 'fixed', handlingFee: (document.handlingFee as number | undefined) ?? 0, estimated: null, reviewed: null, total: document.total as number },
+    ...(payment && { payment }),
+    ...(trackingUrl !== undefined && { trackingUrl }),
+    ...(workflow && { workflow: upgradeWorkflow(workflow) }),
+  };
+}
+
+/** The hashes an order document carries when they are stored in it. */
+export function orderSecrets({ trackingTokenHash, checkout }: Document): OrderSecrets {
+  return {
+    ...(typeof trackingTokenHash === 'string' && { trackingTokenHash }),
+    ...(checkout ? { checkout: checkout as OrderSecrets['checkout'] } : {}),
   };
 }
 

@@ -1,6 +1,7 @@
 import { t } from '../i18n';
 import { useEffect, useId, useRef, useState } from 'react';
-import { CUSTOM_MODEL_COLOR, PRINT_MAX_MM } from '../config';
+import { PRINT_MAX_MM } from '../config';
+import { CUSTOM_MODEL_COLOR } from '../utils/modelParts';
 import type { PrintSettings } from '../types';
 import type { CustomModelInfo } from '../utils/customModel';
 import { formatBytes } from '../utils/format';

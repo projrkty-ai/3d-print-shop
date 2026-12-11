@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../../api/client';
-import type { Order, Printer, PrinterQueue, QueueEntry } from '../../types';
+import type { Order, PrinterWithModel, PrinterQueue, QueueEntry } from '../../types';
 import { AdminPrinterQueuePage } from './AdminPrinterQueuePage';
 
 const auth = vi.hoisted(() => ({ signOut: () => undefined }));
@@ -14,7 +14,7 @@ const printer = {
   id: 'p1', name: 'U1-01', modelId: 'u1', location: 'Room 2, rack B', notes: '', createdAt: '', updatedAt: '',
   model: { id: 'u1', name: 'Snapmaker U1', plate: { widthMm: 270, depthMm: 270, heightMm: 270 } },
   queue: { length: 2, nextStart: '2026-11-10T17:30:00.000Z' },
-} as unknown as Printer;
+} as unknown as PrinterWithModel;
 const entry = (position: number, number: string, startedAt: string | null, start: string, end: string): QueueEntry => ({
   position,
   order: { id: `o-${number}`, number, status: startedAt ? 'printing' : 'queued', source: 'catalog', createdAt: '', customerName: 'Anna Nowak', models: '2 × Spiral Vase' },
@@ -80,6 +80,12 @@ describe("a printer's queue", () => {
     load.mockResolvedValue(queue([{ ...waiting, position: 1 }]));
     await act(async () => container.querySelector<HTMLInputElement>('.printer-queue__notify input')!.click());
     await act(async () => button('Done', rows()[0]).click());
+    load.mockResolvedValue(queue([{ ...waiting, position: 1 }]));
+    await act(async () => button('Done', rows()[0]).click());
+    // Nobody recorded the start, so finishing it is a correction explained in the order's history.
+    expect(update).toHaveBeenLastCalledWith('o-PF-2', {
+      status: 'done', notify: false, correction: true, reason: "Marked done in the printer's queue without recording the start.",
+    });
     load.mockResolvedValue(queue([{ ...waiting, position: 1 }]));
     await act(async () => button('Start printing', rows()[0]).click());
     expect(update).toHaveBeenLastCalledWith('o-PF-2', { status: 'printing', notify: false });

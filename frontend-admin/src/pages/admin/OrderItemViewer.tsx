@@ -3,7 +3,8 @@ import { useEffect, useId, useRef } from 'react';
 import { ConfigurationDetails } from '../../components/ConfiguredItem';
 import { LazyProductPreview } from '../../components/LazyProductPreview';
 import type { CatalogModel, OrderItem, Product } from '../../types';
-import { configuredSurfaces, itemSurfaces } from '../../utils/configuredRender';
+import { configuredSurfaces } from '../../utils/configuredRender';
+import { configuredItemSurfaces } from '../../utils/customization';
 import { formatPrice } from '../../utils/pricing';
 import { formatDimensions, nearestPrintable, previewScale, roundMm } from '../../utils/sizing';
 import { orderedTextureUrl } from '../../utils/texture';
@@ -61,7 +62,7 @@ export function OrderItemViewer({ item, product, orderNumber, position, onClose 
                 <LazyProductPreview
                   shape={product.shape}
                   meshUrl={product.mesh?.url}
-                  meshPlate={surface.plate ?? product.mesh?.plate}
+                  meshPlate={surface.plate ?? product.mesh?.selectedPlates[0]}
                   meshPlates={surface.plate === null ? product.mesh?.selectedPlates : undefined}
                   partColors={surface.partColors}
                   color={surface.color}
@@ -118,7 +119,7 @@ export function OrderItemViewer({ item, product, orderNumber, position, onClose 
  * checkout (with its full-resolution original) or the customer's uploaded picture (downloadable).
  */
 export function OrderedTextures({ item, fileName }: { item: CatalogModel; fileName: string }) {
-  return itemSurfaces(item).map(({ plate, appearance, choices }) => {
+  return configuredItemSurfaces(item).map(({ plate, appearance, choices }) => {
     const url = orderedTextureUrl(appearance, choices);
     if (!url) return null;
     const library = appearance.texture?.source === 'library' ? appearance.texture : null;

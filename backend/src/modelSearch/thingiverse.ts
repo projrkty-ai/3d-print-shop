@@ -4,10 +4,12 @@ import {
   countOf, fetchBinary, fetchJson, firstString, hasMoreResults, idString, imageUrl, isModelFileName, isNsfw, isRecord, onDomain, plainText,
   siteLink, UpstreamError,
 } from './normalize';
-import type { FetchFn, ModelSearchProvider, ModelSearchResult } from './types';
+import type { FetchFn, ModelSearchProvider, ModelSearchResult, ProviderPage, ProviderSearchOptions } from './types';
 
 const API = 'https://api.thingiverse.com';
 const DOMAINS = ['thingiverse.com'];
+/** Things posted in the last 7 days, most popular first. */
+const POPULAR = { sort: 'popular', posted_after: 'now-7d' };
 /** Search hits carry no description, so it is read from each thing, a few at a time and cached. */
 const DETAIL_CONCURRENCY = 4;
 const DETAIL_TIMEOUT_MS = 5_000;
@@ -36,6 +38,46 @@ export function thingiverseProvider({ token, fetch: fetchFn = fetch }: Options):
     } catch {
       return ''; // A missing description should not hide the model.
     }
+  }
+
+  /** One page of things from a search endpoint, with their descriptions. */
+  async function list(path: string, filter: Record<string, string>, { limit, signal, position }: ProviderSearchOptions): Promise<ProviderPage> {
+    const page = position?.page ?? 1;
+    const params = new URLSearchParams({ type: 'things', per_page: String(limit), page: String(page), ...filter });
+    const data = await fetchJson(fetchFn, `${API}${path}?${params}`, { headers, signal });
+    const hits = Array.isArray(data) ? data : isRecord(data) && Array.isArray(data.hits) ? data.hits : null;
+    if (!hits) throw new UpstreamError('Unexpected Thingiverse search response');
+    const total = isRecord(data) ? countOf(data.total) : null;
+    const next = hasMoreResults((page - 1) * limit + hits.length, hits.length, limit, total) ? { page: page + 1 } : null;
+
+    const models: (ModelSearchResult & { rawDescription: unknown })[] = [];
+    for (const hit of hits) {
+      if (!isRecord(hit) || isNsfw(hit)) continue;
+      const id = idString(hit.id);
+      const title = firstString(hit.name);
+      if (!id || !title) continue;
+      models.push({
+        source: 'thingiverse',
+        id,
+        title,
+        description: '',
+        rawDescription: hit.description,
+        thumbnailUrl: imageUrl(hit.preview_image) ?? imageUrl(hit.thumbnail),
+        url: siteLink(hit.public_url, DOMAINS) ?? `https://www.thingiverse.com/thing:${id}`,
+        author: isRecord(hit.creator) ? firstString(hit.creator.name) : null,
+      });
+    }
+    const selected = models.slice(0, limit);
+
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < selected.length) {
+        const model = selected[cursor++];
+        model.description = plainText(model.rawDescription) || await description(model.id, signal);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(DETAIL_CONCURRENCY, selected.length) }, worker));
+    return { results: selected.map(({ rawDescription: _raw, ...model }) => model), total, next };
   }
 
   return {
@@ -78,43 +120,8 @@ export function thingiverseProvider({ token, fetch: fetchFn = fetch }: Options):
     /** The API answers with a redirect to the file on Thingiverse's CDN. */
     downloadFile: (_projectId, file, { signal, maxBytes }) =>
       fetchBinary(fetchFn, `${API}/files/${encodeURIComponent(file.id)}/download`, { headers, signal, maxBytes }),
-    async search(query, { limit, signal, position }) {
-      const page = position?.page ?? 1;
-      const params = new URLSearchParams({ type: 'things', per_page: String(limit), page: String(page), sort: 'relevant' });
-      const data = await fetchJson(fetchFn, `${API}/search/${encodeURIComponent(query)}/?${params}`, { headers, signal });
-      const hits = Array.isArray(data) ? data : isRecord(data) && Array.isArray(data.hits) ? data.hits : null;
-      if (!hits) throw new UpstreamError('Unexpected Thingiverse search response');
-      const total = isRecord(data) ? countOf(data.total) : null;
-      const next = hasMoreResults((page - 1) * limit + hits.length, hits.length, limit, total) ? { page: page + 1 } : null;
-
-      const models: (ModelSearchResult & { rawDescription: unknown })[] = [];
-      for (const hit of hits) {
-        if (!isRecord(hit) || isNsfw(hit)) continue;
-        const id = idString(hit.id);
-        const title = firstString(hit.name);
-        if (!id || !title) continue;
-        models.push({
-          source: 'thingiverse',
-          id,
-          title,
-          description: '',
-          rawDescription: hit.description,
-          thumbnailUrl: imageUrl(hit.preview_image) ?? imageUrl(hit.thumbnail),
-          url: siteLink(hit.public_url, DOMAINS) ?? `https://www.thingiverse.com/thing:${id}`,
-          author: isRecord(hit.creator) ? firstString(hit.creator.name) : null,
-        });
-      }
-      const selected = models.slice(0, limit);
-
-      let cursor = 0;
-      const worker = async () => {
-        while (cursor < selected.length) {
-          const model = selected[cursor++];
-          model.description = plainText(model.rawDescription) || await description(model.id, signal);
-        }
-      };
-      await Promise.all(Array.from({ length: Math.min(DETAIL_CONCURRENCY, selected.length) }, worker));
-      return { results: selected.map(({ rawDescription: _raw, ...model }) => model), total, next };
-    },
+    search: (query, options) => list(`/search/${encodeURIComponent(query)}/`, { sort: 'relevant' }, options),
+    popularUrl: `https://www.thingiverse.com/search?${new URLSearchParams({ type: 'things', ...POPULAR })}`,
+    popular: (options) => list('/search/', POPULAR, options),
   };
 }

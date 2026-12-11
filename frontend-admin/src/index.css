@@ -1701,6 +1701,18 @@ textarea {
 
 /* ---------- Responsive ---------- */
 
+/* Long (e.g. Polish) labels wrap instead of widening the page. */
+@media (max-width: 640px) {
+  .btn {
+    max-width: 100%;
+    white-space: normal;
+  }
+
+  .card fieldset {
+    min-width: 0;
+  }
+}
+
 @media (max-width: 900px) {
   .editor .admin__header-actions {
     flex-wrap: wrap;
@@ -1709,7 +1721,7 @@ textarea {
 
   .product,
   .editor__layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .product__media,
@@ -2195,7 +2207,7 @@ textarea {
 @media (max-width: 900px) {
   .order-detail__layout,
   .checkout__grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .order-item {
@@ -2677,7 +2689,8 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
 }
 
 .email-template__header h3 {
@@ -2718,7 +2731,7 @@ textarea {
 
 @media (max-width: 900px) {
   .order-processing__grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 /* ---------- Project pricing ---------- */
@@ -2804,6 +2817,13 @@ textarea {
   padding: 0.35rem 0.75rem;
 }
 
+@media (max-width: 640px) {
+  .pricing-breakdown td:nth-child(2) {
+    padding: 0.35rem 0.4rem;
+    overflow-wrap: anywhere;
+  }
+}
+
 .pricing-breakdown tfoot th,
 .pricing-breakdown tfoot td {
   font-weight: 700;
@@ -2834,7 +2854,7 @@ textarea {
 
 .project-review__row {
   display: grid;
-  grid-template-columns: 9rem 10rem auto;
+  grid-template-columns: minmax(0, 9rem) minmax(0, 10rem) auto;
   align-items: center;
   gap: 0.5rem;
   margin-bottom: 0.45rem;

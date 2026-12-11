@@ -1,3 +1,4 @@
+import type { Product } from '../domain/types';
 import type { Storage } from './types';
 
 /**
@@ -34,6 +35,7 @@ export async function deleteAllOrders(storage: Storage) {
     await storage.logBook.deleteForOrder(order.id);
   }
   for (const id of await storage.customerFiles.ids()) await storage.customerFiles.delete(id);
+  for (const id of await storage.orderAssets.ids()) await storage.orderAssets.delete(id);
   for (const id of await storage.mailFiles.ids()) await storage.mailFiles.delete(id);
   for (const product of await storage.projectProducts.list()) await storage.projectProducts.delete(product.id);
 }
@@ -43,4 +45,10 @@ export async function deleteAllPrinters(storage: Storage) {
   for (const printer of await storage.printers.list()) await storage.printers.delete(printer.id);
   for (const model of await storage.printerModels.list()) await storage.printerModels.delete(model.id);
   for (const id of await storage.printerFiles.ids()) await storage.printerFiles.delete(id);
+}
+
+/** Changes a stored product directly, past the API's validation and revisions (tests only). */
+export async function updateProduct(storage: Storage, id: string, changes: (product: Product) => Partial<Product>) {
+  const product = await storage.products.get(id);
+  if (!product || !await storage.products.replace({ ...product, ...changes(product) })) throw new Error(`No product ${id}.`);
 }

@@ -4,6 +4,9 @@ import { AdminEmailTemplatesPage } from './pages/admin/AdminEmailTemplatesPage';
 import { AdminLayout } from './pages/admin/AdminLayout';
 import { AdminOrderPage } from './pages/admin/AdminOrderPage';
 import { AdminOrdersPage } from './pages/admin/AdminOrdersPage';
+import { AdminReportsPage } from './pages/admin/AdminReportsPage';
+import { AdminReviewsPage } from './pages/admin/AdminReviewsPage';
+import { AdminMediaPage } from './pages/admin/AdminMediaPage';
 import { AdminProductsPage } from './pages/admin/AdminProductsPage';
 import { AdminPricingPage } from './pages/admin/AdminPricingPage';
 import { AdminPrinterModelPage } from './pages/admin/AdminPrinterModelPage';
@@ -57,6 +60,9 @@ export function App() {
                 {/* The tab's former addresses. */}
                 <Route path="ready-to-print" element={<Navigate to="/admin/print-on-demand" replace />} />
                 <Route path="ready-to-print/:productId" element={<LegacyProductRedirect />} />
+                <Route path="reports" element={<AdminReportsPage />} />
+                <Route path="reviews" element={<AdminReviewsPage />} />
+                <Route path="media" element={<AdminMediaPage />} />
                 <Route path="pricing" element={<AdminPricingPage />} />
                 <Route path="slicer" element={<AdminSlicerPage />} />
                 <Route path="printers" element={<AdminPrintersPage />} />

@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError } from '../../api/client';
 import { LoadState } from '../../components/LoadState';
-import type { Printer, PrinterInput, PrinterModelWithPrinters } from '../../types';
+import type { PrinterInput, PrinterModelWithPrinters, PrinterWithModel } from '../../types';
 import { PRINTER_LIMITS, validatePrinter } from '../../utils/printers';
 import { formatDimensions } from '../../utils/sizing';
 import { Field } from './formFields';
@@ -12,7 +12,7 @@ import { downloadProfiles, modelLabel, PrintersNav, ProfilesCell, presetSummary 
 import { useAdminData } from './useAdminData';
 
 interface Warehouse {
-  printers: Printer[];
+  printers: PrinterWithModel[];
   models: PrinterModelWithPrinters[];
 }
 
@@ -34,7 +34,7 @@ export function AdminPrintersPage() {
     [],
   );
   /** `null`: the list; `'new'`: adding; otherwise the printer being edited. */
-  const [editing, setEditing] = useState<Printer | 'new' | null>(null);
+  const [editing, setEditing] = useState<PrinterWithModel | 'new' | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [banner, setBanner] = useState<Banner | null>(null);
 
@@ -49,7 +49,7 @@ export function AdminPrintersPage() {
   }
   const { printers, models } = state.data;
 
-  function saved(printer: Printer, text: string) {
+  function saved(printer: PrinterWithModel, text: string) {
     const sorted = [...printers.filter((p) => p.id !== printer.id), printer].sort((a, b) => a.name.localeCompare(b.name));
     // The models list their printers: keep that in step without another request.
     const withPrinter = models.map((model) => {
@@ -62,7 +62,7 @@ export function AdminPrintersPage() {
     setBanner({ kind: 'success', text });
   }
 
-  async function remove(printer: Printer) {
+  async function remove(printer: PrinterWithModel) {
     if (!window.confirm(t("Delete printer \"{0}\"? This cannot be undone.", printer.name))) return;
     setBusyId(printer.id);
     setBanner(null);
@@ -83,7 +83,7 @@ export function AdminPrintersPage() {
     }
   }
 
-  async function download(printer: Printer) {
+  async function download(printer: PrinterWithModel) {
     if (!printer.model) return;
     const error = await downloadProfiles(printer.model);
     if (error) setBanner({ kind: 'error', text: error });
@@ -185,11 +185,11 @@ export function AdminPrintersPage() {
 
 interface EditorProps {
   /** Null when adding a printer. */
-  printer: Printer | null;
+  printer: PrinterWithModel | null;
   models: PrinterModelWithPrinters[];
   /** The other printers, whose names this one may not repeat. */
-  others: Printer[];
-  onSaved: (printer: Printer, message: string) => void;
+  others: PrinterWithModel[];
+  onSaved: (printer: PrinterWithModel, message: string) => void;
   onCancel: () => void;
 }
 

@@ -10,12 +10,11 @@ type PluralMessage = Partial<Record<Intl.LDMLPluralRule, string>> & { other: str
 
 const englishPlurals: Partial<Record<MessageKey, PluralMessage>> = {
   '{count} objects': { one: '{count} object', other: '{count} objects' },
-  '{count} business days': { one: '{count} business day', other: '{count} business days' },
   '{count} plates': { one: '{count} plate', other: '{count} plates' },
   '{count} copies': { one: '{count} copy', other: '{count} copies' },
   '{count} files': { one: '{count} file', other: '{count} files' },
   '{count} prints in total': { one: '{count} print in total', other: '{count} prints in total' },
-  '≈ {value0} for {count} copies': { one: '≈ {value0} for {count} copy', other: '≈ {value0} for {count} copies' },
+  '{count} business days': { one: '{count} business day', other: '{count} business days' },
   '{count} results': { one: '{count} result', other: '{count} results' },
   '{count}+ results': { one: '{count}+ results', other: '{count}+ results' },
   'Showing {count} models': { one: 'Showing {count} model', other: 'Showing {count} models' },

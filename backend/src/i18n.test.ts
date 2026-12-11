@@ -36,6 +36,11 @@ const messages = {
     original: 'Original',
     multiColor: 'Multi-color',
     unavailable: 'Item 1: this product is no longer available.',
+    duplicateColorIds: 'Color IDs must be unique.',
+    duplicatePlateIds: 'Plate IDs must be unique.',
+    duplicatePartKeys: 'Color part keys must be unique within each surface.',
+    negativeConfigurationPrice: 'Color discounts must not make a configuration price negative.',
+    invalidPlateMeasurements: 'Selected plate measurements must have positive dimensions, fit the printer, and have a valid solid volume.',
     fixedFee: 'fixed fee',
   },
   pl: {
@@ -53,6 +58,11 @@ const messages = {
     original: 'Oryginalny',
     multiColor: 'Wielokolorowy',
     unavailable: 'Pozycja 1: ten produkt nie jest już dostępny.',
+    duplicateColorIds: 'Identyfikatory kolorów nie mogą się powtarzać.',
+    duplicatePlateIds: 'Identyfikatory płyt nie mogą się powtarzać.',
+    duplicatePartKeys: 'Klucze części kolorystycznych nie mogą się powtarzać na tej samej powierzchni.',
+    negativeConfigurationPrice: 'Rabaty na kolory nie mogą powodować ujemnej ceny konfiguracji.',
+    invalidPlateMeasurements: 'Wymiary wybranych płyt muszą być dodatnie, mieścić się w drukarce i mieć prawidłową objętość bryły.',
     fixedFee: 'opłaty stałej',
   },
 };
@@ -77,6 +87,12 @@ describe.each(['en', 'pl'] as const)('%s localization', (language) => {
     const invalidStatus = await request(app).get('/api/orders?status=wrong')
       .set('Authorization', 'Bearer localization-test').expect(400);
     expect(invalidStatus.body.error).toContain('received, quoted, accepted, paid, queued, printing, done, shipped, delivered, rejected, cancelled');
+    const { t, tText } = await import('./i18n');
+    expect(tText('Order changed. Reload before retrying.')).toBe(language === 'pl'
+      ? 'Zamówienie zostało zmienione. Wczytaj je ponownie i spróbuj jeszcze raz.' : 'Order changed. Reload before retrying.');
+    for (const key of ['duplicateColorIds', 'duplicatePlateIds', 'duplicatePartKeys', 'negativeConfigurationPrice', 'invalidPlateMeasurements'] as const) {
+      expect(t(key)).toBe(expected[key]);
+    }
   });
 
   it('localizes domain validation and new snapshots without translating product or customer data', async () => {
@@ -109,7 +125,8 @@ describe.each(['en', 'pl'] as const)('%s localization', (language) => {
     };
     if (!(await db.products.replace(product))) await db.products.insert(product);
     const app = createApp({ db, adminToken: 'localization-test' });
-    const { body } = await request(app).post('/api/orders').send(input).expect(201);
+    const preview = await request(app).post('/api/orders/preview').send(input).expect(200);
+    const { body } = await request(app).post('/api/orders').send({ ...input, pricingDigest: preview.body.digest }).expect(201);
     expect(body.currency).toBe('USD');
     expect(body.status).toBe('received');
     expect(body.customer).toEqual(input.customer);
@@ -123,17 +140,19 @@ describe.each(['en', 'pl'] as const)('%s localization', (language) => {
     expect(body.price).toEqual({ mode: 'fixed', handlingFee: 5, estimated: null, reviewed: null, total: 12.63 });
     const stored = await db.orders.get(body.id);
     expect(stored?.items[0].model).toEqual(model);
+    expect(preview.body).toMatchObject({ total: 12.63, items: [{ model: { priceLines: model.priceLines } }] });
     vi.stubEnv('APP_LANGUAGE', language === 'pl' ? 'en' : 'pl');
     vi.resetModules();
     const { createApp: createOtherLanguageApp } = await import('./app');
     const otherApp = createOtherLanguageApp({ db, adminToken: 'localization-test' });
     const existing = await request(otherApp).get(`/api/orders/${body.id}`)
       .set('Authorization', 'Bearer localization-test').expect(200);
-    expect(existing.body).toEqual(body);
+    const { trackingToken: _trackingToken, ...persistedOrder } = body;
+    expect(existing.body).toEqual(persistedOrder);
 
     product.mesh = {
       url: '/models/test.3mf', format: '3mf', fileName: 'test.3mf',
-      sizeBytes: 1, triangleCount: 1, plates: [], plate: null,
+      sizeBytes: 1, triangleCount: 1, plates: [], selectedPlates: [],
       parts: [{ key: 'body', name: 'Original Part', fileColor: '#ffffff' }],
     };
     const summary = summarizeConfiguration(product, defaultCustomization(product));

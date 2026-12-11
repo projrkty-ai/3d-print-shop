@@ -33,7 +33,7 @@ vi.mock('three', async (importOriginal) => {
 });
 
 const file = (name: string) => Uint8Array.from(readFileSync(`${import.meta.dirname}/../../fixtures/models/${name}`)).buffer;
-const options = { url: '/models/demo.stl', plate: null, color: '#d33a2c' };
+const options = { url: '/models/demo.stl', plates: [], color: '#d33a2c' };
 const png = 'data:image/png;base64,dGh1bWJuYWls';
 
 function twoPlateProject() {
@@ -124,7 +124,7 @@ describe('real model thumbnails', () => {
     renderer.render.mockImplementation((scene) => scene.traverse((object) => {
       if (object instanceof THREE.Mesh) counts.push(object.geometry.getAttribute('position').count / 3);
     }));
-    const project = { ...options, url: '/models/project.3mf', plate: 1 };
+    const project = { ...options, url: '/models/project.3mf', plates: [1] };
     await modelThumbnail({ ...project, plates: [1] });
     await modelThumbnail({ ...project, plates: [1, 2] });
     await modelThumbnail({ ...project, plates: [2], color: '#000000' });
@@ -159,6 +159,20 @@ describe('real model thumbnails', () => {
     await expect(modelThumbnail(options)).rejects.toThrow('Model is missing.');
     await expect(modelThumbnail(options)).resolves.toBe(png);
     expect(loadModelBuffer).toHaveBeenCalledTimes(2);
+  });
+
+  it('disposes prepared geometry when WebGL rendering throws', async () => {
+    const { modelThumbnail } = await import('./modelThumbnail');
+    const geometryDisposed = vi.fn();
+    renderer.render.mockImplementationOnce((scene) => {
+      const mesh = scene.children.find((object): object is THREE.Mesh => object instanceof THREE.Mesh);
+      if (!mesh) throw new Error('Expected a rendered mesh.');
+      mesh.geometry.addEventListener('dispose', geometryDisposed);
+      throw new Error('Render failed.');
+    });
+
+    await expect(modelThumbnail({ ...options, url: '/models/render-error.stl' })).rejects.toThrow('Render failed.');
+    expect(geometryDisposed).toHaveBeenCalledOnce();
   });
 
   it('reports unavailable WebGL and still disposes after rendering failures', async () => {

@@ -1,5 +1,6 @@
 import express, { Router, type Request } from 'express';
 import type { AdminAuth } from '../auth';
+import { sendDownload } from '../download';
 import { HttpError, notFound } from '../http';
 import { t } from '../i18n';
 import { importEml, sendToCustomer, statusEmail } from '../logBook';
@@ -81,7 +82,7 @@ export function logBookRouter(db: Storage, mailer: Mailer, { requireAdmin }: Adm
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'private, no-store',
     });
-    db.mailFiles.openDownloadStream(file.id).on('error', (err) => res.destroy(err)).pipe(res);
+    sendDownload(db.mailFiles.openDownloadStream(file.id), res);
   });
 
   return router;

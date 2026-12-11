@@ -4,8 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../api/client';
 import { createSeedProducts } from '../data/seedProducts';
-import type { Product } from '../types';
-import { defaultCustomization } from '../utils/customization';
+import type { CartItem, Product } from '../types';
+import { defaultCustomization, normalizeCustomization } from '../utils/customization';
 import { CartProvider, useCart } from './CartContext';
 import { ProductsProvider, useProducts } from './ProductsContext';
 
@@ -13,11 +13,14 @@ let root: Root;
 let container: HTMLDivElement;
 let product: Product;
 
+let cart: CartItem[];
+
 function CartProbe() {
   const { items, total, handlingFee, clear } = useCart();
-  const { load } = useProducts();
+  cart = items;
+  const { load, refreshError } = useProducts();
   return <div>
-    <output>{JSON.stringify({ prices: items.map((item) => item.unitPrice), total, handlingFee, load })}</output>
+    <output>{JSON.stringify({ prices: items.map((item) => item.unitPrice), total, handlingFee, load, refreshError })}</output>
     <button onClick={clear}>Clear</button>
   </div>;
 }
@@ -64,6 +67,23 @@ describe('dynamic catalog cart', () => {
     expect(result()).toMatchObject({ prices: [], total: 0, handlingFee: 0 });
   });
 
+  it('restores carts saved without choices per plate, every plate looking like the whole item', async () => {
+    const plate = (id: number) => ({ id, name: `Plate ${id}`, objectCount: 1, widthMm: 10, depthMm: 10, heightMm: 10, volumeCm3: 1, parts: [] });
+    const plates = [plate(1), plate(2)];
+    const set: Product = { ...product, id: 'set', mesh: { url: '/api/model-files/a.3mf', fileName: 'a.3mf', format: '3mf', sizeBytes: 1, triangleCount: 12, parts: [], plates, selectedPlates: [1, 2] } };
+    const blue = set.colors[1].id;
+    const [saved] = JSON.parse(localStorage.getItem('printforge.cart')!) as CartItem[];
+    const { plates: _plates, ...customization } = { ...defaultCustomization(product), colorId: blue };
+    localStorage.setItem('printforge.cart', JSON.stringify([{
+      ...saved, productId: 'set', customization, plates: plates.map(({ id, name, objectCount }) => ({ id, name, objectCount })),
+    }]));
+    vi.spyOn(api, 'listProducts').mockImplementation(async () => [set]);
+    await render();
+    expect(cart).toHaveLength(1);
+    expect(Object.values(cart[0].customization.plates).map((choices) => choices.colorId)).toEqual([blue, blue]);
+    expect(cart[0].customization).toEqual(normalizeCustomization(set, cart[0].customization));
+  });
+
   it('refreshes visible storefront rates every 15 seconds and surfaces refresh errors', async () => {
     vi.useFakeTimers();
     const list = vi.spyOn(api, 'listProducts').mockImplementation(async () => [product]);
@@ -74,6 +94,10 @@ describe('dynamic catalog cart', () => {
     expect(result().total).toBe(71.14);
     list.mockRejectedValue(new ApiError(500, 'Rates unavailable'));
     await act(async () => vi.advanceTimersByTimeAsync(15_000));
-    expect(result().load).toEqual({ status: 'error', message: 'Rates unavailable' });
+    // The last known products stay, so an open configuration or checkout form is not lost.
+    expect(result()).toMatchObject({ load: { status: 'ready' }, refreshError: 'Rates unavailable', total: 71.14 });
+    list.mockResolvedValue([product]);
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    expect(result().refreshError).toBeNull();
   });
 });

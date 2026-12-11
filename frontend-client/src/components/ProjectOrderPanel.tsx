@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api/client';
 import { t } from '../i18n';
-import type { Customer, ModelSearchResult, Order, ProjectDetails } from '../types';
+import { toLastOrder, useLastOrder } from '../store/LastOrderContext';
+import type { Customer, ModelSearchResult, PlacedOrder, ProjectDetails } from '../types';
 import { resetOrder, sameRef, type ProjectOrderDraft } from '../utils/projectOrderDraft';
 import { emptyCustomer, Field } from './CustomerFields';
 import { MODEL_SOURCE_LABELS } from './ModelSearchCard';
+import { OrderTracking } from './OrderTracking';
 import { ProjectOrderDialog } from './ProjectOrderDialog';
 
 type Details = { status: 'idle' } | { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; details: ProjectDetails };
@@ -25,9 +27,10 @@ export function ProjectOrderPanel({ draft, onChange, hint }: Props) {
   const [url, setUrl] = useState('');
   const [ordering, setOrdering] = useState(false);
   /** The last order sent, shown until another project is chosen. */
-  const [placed, setPlaced] = useState<Order | null>(null);
+  const [placed, setPlaced] = useState<PlacedOrder | null>(null);
   /** Kept while the dialog is closed and reopened during the visit (not stored in the browser). */
   const [customer, setCustomer] = useState<Customer>(emptyCustomer);
+  const { setLastOrder } = useLastOrder();
   const request = useRef<AbortController | null>(null);
   const orderButton = useRef<HTMLButtonElement>(null);
   const loaded = details.status === 'ready' ? details.details : null;
@@ -82,10 +85,12 @@ export function ProjectOrderPanel({ draft, onChange, hint }: Props) {
     orderButton.current?.focus();
   }, []);
 
-  function handlePlaced(order: Order) {
+  function handlePlaced(order: PlacedOrder) {
     setPlaced(order);
+    setLastOrder(toLastOrder(order));
     setOrdering(false);
-    onChange(resetOrder(draft));
+    // After a recovered earlier attempt the customer may still want what was changed since.
+    if (!order.changesIgnored) onChange(resetOrder(draft));
   }
 
   const project = loaded?.project ?? (hint && sameRef(hint, ref) ? hint : null);
@@ -99,6 +104,7 @@ export function ProjectOrderPanel({ draft, onChange, hint }: Props) {
         <div className="banner banner--success" role="status">
           <strong>{t('Order {number} received.', { number: placed.number })}</strong>
           <p>{t('We will review “{title}” and email a quote to {email}.', { title: placed.project?.title ?? '', email: placed.customer.email })}</p>
+          <OrderTracking order={placed} />
         </div>
       ) : (
         <p className="muted">{t('Pick a model from the results or paste its link. We review every request and send you a quote — nothing is paid now.')}</p>

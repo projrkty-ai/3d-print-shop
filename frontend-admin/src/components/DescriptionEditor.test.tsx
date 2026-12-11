@@ -80,6 +80,17 @@ afterEach(async () => {
 });
 
 describe('visual product description editor', () => {
+  it('continues uploading valid images when another selected file is invalid', async () => {
+    const uploadImage = vi.spyOn(api, 'uploadDescriptionImage').mockResolvedValue({ url: '/api/media-files/good.png' });
+    await act(async () => root.render(<Harness />));
+    await upload([
+      new File(['bad'], 'bad.mp4', { type: 'video/mp4' }),
+      new File(['good'], 'good.png', { type: 'image/png' }),
+    ]);
+    expect(uploadImage).toHaveBeenCalledOnce();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('bad.mp4');
+    expect(container.querySelector('[role="textbox"] img')?.getAttribute('src')).toContain('good.png');
+  });
   it('restores the editor after a StrictMode Suspense disconnect without using a destroyed instance', async () => {
     let suspended = false;
     let resume: (() => void) | undefined;

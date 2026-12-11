@@ -109,11 +109,6 @@ export function DescriptionEditor({ value, format, gallery, imageUrl, onImageUrl
     if (files.length === 0 || uploading.current) return;
     setError(null);
     setUploadStatus('');
-    const invalid = files.find((file) => !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type) || file.size > 10 * 1024 * 1024);
-    if (invalid) {
-      setError(t("{0}: choose a PNG, JPEG, WebP or GIF image up to 10 MB. Videos are added by link only.", invalid.name));
-      return;
-    }
     if (destination === 'carousel' && gallery.length + files.length > 50) {
       setError(t("The carousel can contain at most 50 additional items."));
       return;
@@ -127,6 +122,10 @@ export function DescriptionEditor({ value, format, gallery, imageUrl, onImageUrl
     try {
       for (const [index, file] of files.entries()) {
         if (!mounted.current) return;
+        if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type) || file.size > 10 * 1024 * 1024) {
+          failures.push(t("{0}: choose a PNG, JPEG, WebP or GIF image up to 10 MB. Videos are added by link only.", file.name));
+          continue;
+        }
         setUploadStatus(t("Uploading image {0} of {1}…", index + 1, files.length));
         try {
           const result = await api.uploadDescriptionImage(file);

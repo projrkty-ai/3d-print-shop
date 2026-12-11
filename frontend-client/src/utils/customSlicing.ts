@@ -1,28 +1,6 @@
 import { createSlicerClient, type SlicerClient } from '../slicer/client';
-import type { EstimateResult } from '../slicer/engine/index.mjs';
 import type { CustomerSlicingProfile, CustomPrintMeasurements } from '../types';
-import type { ModelPart } from './printOptions';
-
-const round = (value: number, digits: number) => Math.round(value * 10 ** digits) / 10 ** digits;
-
-/**
- * Grams of every color part from the slicer's filament per extruder: Bambu/Orca projects name their
- * parts after extruders (`filament:N`); single-color models take everything; other color parts are
- * split by their share of the model. Filament of extruders without a part goes to the first part.
- */
-export function partGrams(parts: ModelPart[], perExtruder: EstimateResult['per_extruder'], totalGrams: number): CustomPrintMeasurements['parts'] {
-  if (parts.length === 1) return [{ key: parts[0].key, grams: round(totalGrams, 2) }];
-  const extruderOf = (key: string) => /^filament:(\d+)$/.exec(key)?.[1];
-  if (parts.every((part) => extruderOf(part.key))) {
-    const grams = new Map(parts.map((part) => [part.key, 0]));
-    for (const { extruder, weight_g } of perExtruder) {
-      const part = parts.find((candidate) => Number(extruderOf(candidate.key)) === extruder) ?? parts[0];
-      grams.set(part.key, grams.get(part.key)! + weight_g);
-    }
-    return parts.map((part) => ({ key: part.key, grams: round(grams.get(part.key)!, 2) }));
-  }
-  return parts.map((part) => ({ key: part.key, grams: round(totalGrams * part.share, 2) }));
-}
+import { partGrams, type ModelPart } from './modelParts';
 
 /** The browser's slicer, shared by every model of the request (one Web Worker). */
 let shared: SlicerClient | null = null;
@@ -65,7 +43,7 @@ export async function sliceCustomModel(
   }
   onProgress(1);
   return {
-    printMinutes: round(seconds / 60, 1),
-    parts: partGrams(parts, [...perExtruder].map(([extruder, weight_g]) => ({ extruder, weight_g, length_m: 0 })), grams),
+    printMinutes: Math.round(seconds / 6) / 10,
+    parts: partGrams(parts, [...perExtruder].map(([extruder, weight_g]) => ({ extruder, weight_g })), grams),
   };
 }

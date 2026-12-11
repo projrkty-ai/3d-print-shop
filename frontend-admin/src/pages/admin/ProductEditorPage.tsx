@@ -1,5 +1,5 @@
 import { formatNumber, t } from '../../i18n';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { LazyProductPreview as ProductPreview } from '../../components/LazyProductPreview';
 import { ENGRAVING_FONTS, EXTRUDED_DEPTH_MM, EXTRUDED_LINE_SPACING, EXTRUDED_SIZE_MM, fontStack, MAX_ENGRAVING_LINES } from '../../config';
@@ -16,15 +16,19 @@ import { validateProduct } from '../../utils/validation';
 import { LoadState } from '../../components/LoadState';
 import { NotFoundPage } from '../NotFoundPage';
 import { ModelFileCard } from './ModelFileCard';
-import { includedProductPlates, plateParts, selectedPlateIds } from '../../utils/meshPlates';
+import { includedProductPlates, plateParts } from '../../utils/meshPlates';
 import { decorationLayoutFor, defaultExtrudedTextLayout } from '../../utils/decorationLayout';
 import { DecorationLayoutEditor } from './DecorationLayoutEditor';
 import { TextureLibraryEditor } from './TextureLibraryEditor';
-import { LazyDescriptionEditor as DescriptionEditor } from '../../components/LazyDescriptionEditor';
 import { useAdminData } from './useAdminData';
 import { PrintVariantsEditor } from './PrintVariantsEditor';
 import { defaultScaling, fitScaling, modelSizeValid, ScalingEditor } from './ScalingEditor';
 import { Field, NumberInput } from './formFields';
+import { LazyDescriptionEditor as DescriptionEditor } from '../../components/LazyDescriptionEditor';
+import { ProductMetadataEditor } from './ProductMetadataEditor';
+import { clearRecovery, makeRecovery, productDifferences, productRevision, readRecovery, writeRecovery, type ProductRecovery } from '../../utils/productRecovery';
+import { useUnsavedProduct } from './useUnsavedProduct';
+import { templateVolumeCm3 } from '../../../../shared/domain/utils/productFeatures';
 
 const SAMPLE_TEXTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="white"/><path d="M0 0h128v128H0zM128 128h128v128H128z" fill="#555"/><circle cx="128" cy="128" r="70" fill="none" stroke="black" stroke-width="12"/></svg>')}`;
 
@@ -63,14 +67,18 @@ function createEmptyProduct(): Product {
 export function ProductEditorPage() {
   const { productId } = useParams();
   const { getProduct, load, reload } = useProducts();
+  const cachedProduct = useRef<Product | null>(null);
+  const currentProduct = productId ? getProduct(productId) : undefined;
+  if (currentProduct) cachedProduct.current = currentProduct;
+  const product = currentProduct ?? (load.status !== 'ready' && cachedProduct.current?.id === productId ? cachedProduct.current : null);
 
   if (!productId) return <NewProductEditor />;
-  if (load.status !== 'ready') return <LoadState load={load} onRetry={() => void reload()} loadingText={t("Loading product…")} />;
-  const product = getProduct(productId);
+  if (!product && load.status !== 'ready') return <LoadState load={load} onRetry={() => void reload()} loadingText={t("Loading product…")} />;
   if (!product) return <NotFoundPage message={t("That product doesn't exist.")} />;
   return <ProductEditor key={product.id} initial={product} isNew={false} />;
 }
 
+/** A new product is priced with the shop's current rates, which saved products carry themselves. */
 function NewProductEditor() {
   const { state, reload } = useAdminData(() => api.getCatalogPricing(), []);
   if (state.status !== 'ready') return <LoadState load={state} onRetry={reload} loadingText={t("Loading pricing…")} />;
@@ -87,15 +95,60 @@ function legacyScaling(model: ModelSpec) {
   };
 }
 
+/**
+ * An editable copy. Drafts and the versions they are compared with all pass through here, so the
+ * scale range shown for an older product is not an unsaved change.
+ */
+function editableProduct(product: Product): Product {
+  const copy = structuredClone(product);
+  return { ...copy, scaling: copy.scaling ?? legacyScaling(copy.model) };
+}
+
 function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean }) {
   const { createProduct, updateProduct, deleteProduct } = useProducts();
   const navigate = useNavigate();
   const location = useLocation();
-  // Older products without the setting were scalable within the printer's limits; the editor shows that range.
-  const [draft, setDraft] = useState<Product>(() => ({
-    ...structuredClone(initial),
-    scaling: initial.scaling ? { ...initial.scaling } : legacyScaling(initial.model),
-  }));
+  const [draft, setDraft] = useState<Product>(() => editableProduct(initial));
+  const [base, setBase] = useState<Product>(() => editableProduct(initial));
+  const [recovery, setRecovery] = useState<ProductRecovery | null>(null);
+  const [recoveryEnabled, setRecoveryEnabled] = useState(false);
+  const [storageError, setStorageError] = useState(false);
+  const [reselectModel, setReselectModel] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<Product | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [descriptionBusy, setDescriptionBusy] = useState(false);
+  const [imageBusy, setImageBusy] = useState(false);
+  const [modelBusy, setModelBusy] = useState(false);
+  // Texture images upload immediately; saving waits so the product never misses a finished upload.
+  const [textureBusy, setTextureBusy] = useState(false);
+  // Slicing results arrive one by one for the model file they were started with.
+  const [slicingBusy, setSlicingBusy] = useState(false);
+  const pendingEdits = descriptionBusy || imageBusy || modelBusy || textureBusy || slicingBusy;
+  const editingBusy = saving || pendingEdits;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const bypassNavigation = useRef(false);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(base) || reselectModel !== null || pendingEdits;
+  const pricingDraft = draft.template ? {
+    ...draft, model: { ...draft.model, volumeCm3: templateVolumeCm3(draft, draft.template.minCompartments) },
+  } : draft;
+  function removeRecovery() {
+    try { clearRecovery(initial.id); setStorageError(false); } catch { setStorageError(true); }
+  }
+  useUnsavedProduct(dirty, removeRecovery, bypassNavigation);
+  useEffect(() => {
+    try { setRecovery(readRecovery(initial.id)); } catch { setStorageError(true); }
+  }, [initial.id]);
+  useEffect(() => {
+    if (!recoveryEnabled || recovery || !dirty) return;
+    try {
+      writeRecovery(makeRecovery(base, draft, reselectModel));
+      setStorageError(false);
+    } catch { setStorageError(true); }
+  }, [recoveryEnabled, recovery, dirty, base, draft, reselectModel]);
   const [savedSnapshot, setSavedSnapshot] = useState<Product | null>(() =>
     (location.state as { message?: string } | null)?.message ? draft : null);
   const [errors, setErrors] = useState<string[]>([]);
@@ -107,10 +160,12 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
   const [previewTexture, setPreviewTexture] = useState('sample');
   // A newly picked model file is only written to storage on save, so cancelling leaves nothing behind.
   const [pendingModelFile, setPendingModelFile] = useState<File | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [descriptionBusy, setDescriptionBusy] = useState(false);
-  // Texture images upload immediately; saving waits so the product never misses a finished upload.
-  const [textureBusy, setTextureBusy] = useState(false);
+  // The model card caches the bytes and analysis of the file it last read. Replacing the whole draft
+  // remounts it, so a discarded upload can never be reanalyzed into the restored product.
+  const [modelSession, setModelSession] = useState(0);
+  const resetModelSession = () => setModelSession((session) => session + 1);
+  const imageVersion = useRef(0);
+  useEffect(() => () => { imageVersion.current++; }, []);
 
   // The unsaved model is previewed from an object URL; release it when replaced or on leaving.
   const blobUrl = draft.mesh?.url.startsWith('blob:') ? draft.mesh.url : null;
@@ -119,6 +174,7 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
   }, [blobUrl]);
 
   const set = <K extends keyof Product>(key: K, value: Product[K]) => setDraft((d) => ({ ...d, [key]: value }));
+
   /** Functional, because texture uploads finish asynchronously while the admin keeps editing. */
   const updateTexture = (update: (texture: TextureConfig) => TextureConfig) =>
     setDraft((d) => ({ ...d, texture: update(d.texture) }));
@@ -141,20 +197,28 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
 
   async function handleImage(file: File | undefined) {
     if (!file) return;
+    const version = ++imageVersion.current;
+    setImageBusy(true);
     setImageError(null);
     try {
-      set('imageUrl', await fileToResizedDataUrl(file, 800));
+      const imageUrl = await fileToResizedDataUrl(file, 800);
+      if (version === imageVersion.current) set('imageUrl', imageUrl);
     } catch (err) {
-      setImageError(err instanceof ImageUploadError ? err.message : t("Could not process the image."));
+      if (version === imageVersion.current) setImageError(err instanceof ImageUploadError ? err.message : t("Could not process the image."));
+    } finally {
+      if (version === imageVersion.current) setImageBusy(false);
     }
   }
 
   function handleModelLoaded(file: File, format: MeshFormat, analysis: MeshAnalysis) {
+    setReselectModel(null);
     const url = URL.createObjectURL(file);
     setPendingModelFile(file);
-    // Print variants were sliced from the previous file.
-    setDraft(({ slicing: _stale, ...d }) => ({
+    setDraft((d) => ({
       ...d,
+      // Print variants were sliced from the previous file.
+      slicing: undefined,
+      rights: d.rights ? { ...d.rights, reviewed: false } : undefined,
       mesh: {
         url,
         format,
@@ -162,9 +226,8 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
         sizeBytes: file.size,
         triangleCount: analysis.triangleCount,
         parts: analysis.parts.map(({ key, name, color }) => ({ key, name, fileColor: color })),
-        plates: analysis.plates.map(({ thumbnail: _thumbnail, ...plate }) => plate),
-        plate: analysis.plate,
-        ...(analysis.plate !== null && { selectedPlates: [analysis.plate] }),
+        plates: analysis.plates.map(({ thumbnail: _thumbnail, ...plate }) => ({ ...plate, parts: plate.parts ?? [] })),
+        selectedPlates: analysis.plate === null ? [] : [analysis.plate],
       },
       ...withModel(d, {
         widthMm: analysis.widthMm, depthMm: analysis.depthMm, heightMm: analysis.heightMm,
@@ -180,9 +243,12 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
         ? {
             ...d,
             mesh: {
-              ...d.mesh, plate: plates[0], selectedPlates: plates, triangleCount: analysis.triangleCount,
+              ...d.mesh, selectedPlates: plates, triangleCount: analysis.triangleCount,
               plates: analysis.plates.map(({ thumbnail: _thumbnail, ...plate }) => ({
-                ...plate, decorationLayout: d.mesh?.plates.find((old) => old.id === plate.id)?.decorationLayout,
+                ...plate,
+                parts: plate.parts ?? [],
+                decorationLayout: d.mesh?.plates.find((old) => old.id === plate.id)?.decorationLayout,
+                engravingRegion: d.mesh?.plates.find((old) => old.id === plate.id)?.engravingRegion,
               })),
               parts: analysis.parts.map(({ key, name, color }) => ({
                 key, name: d.mesh?.parts.find((part) => part.key === key)?.name ?? name, fileColor: color,
@@ -205,21 +271,26 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
 
   function handleModelRemoved() {
     setPendingModelFile(null);
-    setDraft(({ slicing: _stale, ...d }) => ({ ...d, mesh: null }));
+    setReselectModel(null);
+    setDraft((d) => ({ ...d, mesh: null, slicing: undefined }));
   }
 
   /** Keeps plate setups that hold anything; an untouched plate is not stored. */
   function updateSlicing(update: (slicing: PlateSlicing[]) => PlateSlicing[]) {
-    setDraft(({ slicing, ...d }) => {
-      const next = update(slicing ?? []).filter((entry) => entry.variants.length > 0 || entry.support
+    setDraft((d) => {
+      const next = update(d.slicing ?? []).filter((entry) => entry.variants.length > 0 || entry.support
         || Object.keys(entry.overrides).length > 0 || Object.values(entry.matrix).some((list) => list.length > 0));
-      return next.length > 0 ? { ...d, slicing: next } : d;
+      return { ...d, slicing: next.length > 0 ? next : undefined };
     });
   }
 
   async function handleSave(exitAfterSave = false) {
-    if (saving || descriptionBusy || textureBusy) return;
-    const problems = validateProduct(draft);
+    if (editingBusy || conflict) return;
+    if (reselectModel) {
+      setErrors([t('Select the pending model file again, or remove it before saving.')]);
+      return;
+    }
+    const problems = validateProduct(pricingDraft);
     setErrors(problems);
     if (problems.length > 0) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -231,20 +302,36 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
       if (pendingModelFile && mesh) {
         // Replace the local preview URL with the uploaded file's permanent one.
         mesh = { ...mesh, url: (await api.uploadModelFile(pendingModelFile)).url };
+        if (!mounted.current) return;
         setDraft((current) => ({ ...current, mesh }));
         setPendingModelFile(null);
       }
-      const body = toProductBody({ ...draft, mesh, name: draft.name.trim() });
+      const materialProfile = draft.materialProfile && {
+        ...draft.materialProfile, finishes: draft.materialProfile.finishes.map((finish) => finish.trim()).filter(Boolean),
+      };
+      const body = toProductBody({ ...pricingDraft, ...(materialProfile && { materialProfile }), mesh, name: draft.name.trim(), revision: productRevision(base) });
       const saved = isNew ? await createProduct(body) : await updateProduct(draft.id, body);
+      if (!mounted.current) return;
+      removeRecovery();
+      setRecovery(null);
+      const next = editableProduct(saved);
+      setBase(next);
+      setDraft(next);
+      setSavedSnapshot(next);
+      bypassNavigation.current = true;
       if (exitAfterSave) navigate('/admin', { state: { message: t("Saved “{0}”.", saved.name) } });
       else if (isNew) navigate(`/admin/products/${saved.id}`, { replace: true, state: { message: t("Saved “{0}”.", saved.name) } });
-      else {
-        const next = structuredClone(saved);
-        setDraft(next);
-        setSavedSnapshot(next);
-      }
+      else bypassNavigation.current = false;
     } catch (err) {
+      if (!mounted.current) return;
       setErrors(err instanceof ApiError ? [err.message, ...err.details] : [t("Could not save the product.")]);
+      if (err instanceof ApiError && err.status === 409 && !isNew) {
+        try {
+          const server = await api.getProduct(draft.id);
+          if (mounted.current) setConflict(editableProduct(server));
+        }
+        catch { if (mounted.current) setErrors([err.message, t('Could not load the server version. Retry saving to check the conflict again.')]); }
+      }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       setSaving(false);
@@ -252,16 +339,24 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
   }
 
   async function handleDelete() {
+    if (saving) return;
     if (!window.confirm(t("Delete \"{0}\"? This cannot be undone.", initial.name))) return;
+    setSaving(true);
     try {
       await deleteProduct(initial.id);
+      if (!mounted.current) return;
+      removeRecovery();
+      bypassNavigation.current = true;
       navigate('/admin', { state: { message: t("Deleted “{0}”.", initial.name) } });
     } catch (err) {
+      if (!mounted.current) return;
       setErrors([err instanceof ApiError ? err.message : t("Could not delete the product.")]);
+    } finally {
+      setSaving(false);
     }
   }
 
-  const pricingReady = modelSizeValid(draft.model);
+  const pricingReady = modelSizeValid(pricingDraft.model);
   const previewColor = draft.colors.find((c) => c.id === previewColorId) ?? draft.colors[0];
   const includedPlates = includedProductPlates(draft);
   const layoutPlate = includedPlates.find((plate) => plate.id === layoutPlateId) ?? includedPlates[0] ?? null;
@@ -315,13 +410,82 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
             <button type="button" className="btn btn--ghost btn--danger" disabled={saving} onClick={() => void handleDelete()}>{t("Delete")}</button>
           )}
           <Link to="/admin" className="btn btn--ghost">{t("Cancel")}</Link>
-          <button type="button" className="btn btn--primary" onClick={() => void handleSave()} disabled={saving || descriptionBusy || textureBusy}>
+          <button type="button" className="btn btn--primary" onClick={() => void handleSave()} disabled={editingBusy}>
             {saving ? t("Saving…") : t("Save product")}
           </button>
-          <button type="button" className="btn btn--ghost" onClick={() => void handleSave(true)} disabled={saving || descriptionBusy || textureBusy}>{t("Save and exit")}</button>
+          <button type="button" className="btn btn--ghost" onClick={() => void handleSave(true)} disabled={editingBusy}>{t("Save and exit")}</button>
         </div>
       </div>
 
+      <section className="card" aria-label={t('Unsaved edits')}>
+        <p aria-live="polite">{dirty ? t('Unsaved changes — not published.') : t('No unsaved changes.')}</p>
+        <label className="checkbox-row">
+          <input type="checkbox" checked={recoveryEnabled} onChange={(event) => {
+            setRecoveryEnabled(event.target.checked);
+            if (!event.target.checked) removeRecovery();
+          }} />
+          {t('Keep a recovery draft in this browser tab (opt in)')}
+        </label>
+        {storageError && <p role="alert">{t('Recovery storage is unavailable, invalid or expired. Your in-memory edits are still here.')}</p>}
+        {recovery && <div className="banner" role="status">
+          <p>{t('A recovery draft is available from revision {0}. Restoring does not publish it.', recovery.baseRevision)}</p>
+          <button type="button" className="btn btn--ghost" disabled={editingBusy} onClick={() => {
+            if (dirty && !window.confirm(t('Replace current unsaved edits with the recovery draft?'))) return;
+            // Prices follow the shop's current rates, not those stored with the draft.
+            const { catalogPricing } = initial;
+            setDraft(editableProduct({ ...recovery.draft, catalogPricing }));
+            setBase(editableProduct({ ...recovery.base, catalogPricing }));
+            setReselectModel(recovery.reselectModel);
+            setPendingModelFile(null);
+            resetModelSession();
+            setRecoveryEnabled(true);
+            setConflict(productRevision(initial) !== recovery.baseRevision ? editableProduct(initial) : null);
+            setRecovery(null);
+            setErrors([]);
+          }}>{t('Restore recovery draft')}</button>
+          <button type="button" className="btn btn--ghost" disabled={editingBusy} onClick={() => {
+            removeRecovery(); setRecovery(null);
+          }}>{t('Discard recovery draft')}</button>
+        </div>}
+        {reselectModel && <div role="alert">
+          <p>{t('The pending file “{0}” cannot be recovered. Select it again; no expired file URL is used.', reselectModel)}</p>
+          <button type="button" className="btn btn--ghost" disabled={editingBusy} onClick={handleModelRemoved}>{t('Remove pending model')}</button>
+        </div>}
+        {dirty && <button type="button" className="btn btn--ghost" disabled={editingBusy} onClick={() => {
+          if (!window.confirm(t('Discard all unsaved product changes?'))) return;
+          // A reloaded server version is newer than the product this page opened with.
+          const latest = productRevision(base) > productRevision(initial) ? base : initial;
+          setDraft(editableProduct(latest)); setBase(editableProduct(latest));
+          setPendingModelFile(null); setReselectModel(null); setConflict(null); setErrors([]);
+          resetModelSession();
+          removeRecovery(); setRecovery(null);
+        }}>{t('Discard unsaved changes')}</button>}
+      </section>
+      {conflict && <section className="card banner banner--error" role="alert">
+        <h2>{t('Product changed on the server')}</h2>
+        <p>{t('Base revision {0}; server revision {1}. Your local edits are retained. Choose explicitly before saving again.', productRevision(base), productRevision(conflict))}</p>
+        <div style={{ overflowX: 'auto' }}><table>
+          <thead><tr><th>{t('Field')}</th><th>{t('Base')}</th><th>{t('Local draft')}</th><th>{t('Server')}</th></tr></thead>
+          <tbody>{productDifferences(base, draft, conflict).map((difference) => <tr key={difference.field}>
+            <th scope="row">{difference.field}</th>
+            <td><pre>{JSON.stringify(difference.base, null, 2) ?? '—'}</pre></td>
+            <td><pre>{JSON.stringify(difference.local, null, 2) ?? '—'}</pre></td>
+            <td><pre>{JSON.stringify(difference.server, null, 2) ?? '—'}</pre></td>
+          </tr>)}</tbody>
+        </table></div>
+        <button type="button" className="btn btn--ghost" disabled={editingBusy} onClick={() => {
+          if (!window.confirm(t('Reload the server version and discard all local edits?'))) return;
+          setDraft(structuredClone(conflict)); setBase(structuredClone(conflict));
+          setPendingModelFile(null); setReselectModel(null); setConflict(null); setErrors([]);
+          resetModelSession();
+          removeRecovery(); setRecovery(null);
+        }}>{t('Reload server version')}</button>
+        <button type="button" className="btn btn--ghost" disabled={editingBusy} onClick={() => {
+          if (!window.confirm(t('Reapply the entire local draft over the displayed server version? Server edits may be replaced. Nothing is published until Save.'))) return;
+          setDraft((local) => ({ ...local, revision: productRevision(conflict) }));
+          setBase(structuredClone(conflict)); setConflict(null); setErrors([]);
+        }}>{t('Reapply local draft')}</button>
+      </section>}
       {savedSnapshot === draft && <p className="banner banner--success" role="status">{t("Saved “")}{draft.name}”.</p>}
       {errors.length > 0 && (
         <div className="banner banner--error" role="alert">
@@ -336,6 +500,7 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
 
       <fieldset className="editor__layout" disabled={saving}>
         <div className="editor__form">
+          <ProductMetadataEditor product={draft} onChange={setDraft} />
           <section className="card">
             <h2>{t("Basic information")}</h2>
             <div className="form-grid">
@@ -366,7 +531,11 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
               format={draft.descriptionFormat}
               gallery={draft.gallery ?? []}
               imageUrl={draft.imageUrl}
-              onImageUrlChange={(imageUrl) => set('imageUrl', imageUrl)}
+              onImageUrlChange={(imageUrl) => {
+                imageVersion.current++;
+                setImageBusy(false);
+                set('imageUrl', imageUrl);
+              }}
               onChange={(description) => setDraft((current) => ({ ...current, description, descriptionFormat: 'html' }))}
               onGalleryChange={(update) => setDraft((current) => ({
                 ...current, gallery: typeof update === 'function' ? update(current.gallery ?? []) : update,
@@ -375,21 +544,26 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
               disabled={saving}
             />
             <div className="field" id="product-photo">
-              <span>{t("Product photo (optional)")}</span>
+              <span id="product-photo-label">{t("Product photo (optional)")}</span>
               <div className="image-field">
                 {draft.imageUrl && <img src={resolveAssetUrl(draft.imageUrl)} alt="" />}
                 <div>
                   <input
+                    disabled={imageBusy}
                     type="url"
+                    aria-labelledby="product-photo-label"
                     placeholder={t('https://… or upload a file')}
                     value={draft.imageUrl.startsWith('data:') ? '' : draft.imageUrl}
                     onChange={(e) => set('imageUrl', e.target.value)}
                   />
                   <div className="image-field__actions">
-                    <label className="btn btn--small btn--ghost">{t("Upload")}<input type="file" accept="image/*" hidden onChange={(e) => void handleImage(e.target.files?.[0])} />
+                    <label className="btn btn--small btn--ghost">{t("Upload")}<input disabled={imageBusy} type="file" accept="image/*" hidden onChange={(e) => {
+                      void handleImage(e.target.files?.[0]);
+                      e.target.value = '';
+                    }} />
                     </label>
                     {draft.imageUrl && (
-                      <button type="button" className="btn btn--small btn--ghost btn--danger" onClick={() => set('imageUrl', '')}>{t("Remove")}</button>
+                      <button disabled={imageBusy} type="button" className="btn btn--small btn--ghost btn--danger" onClick={() => set('imageUrl', '')}>{t("Remove")}</button>
                     )}
                   </div>
                   {imageError && <small className="field__help is-error">{imageError}</small>}
@@ -401,6 +575,9 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
           </section>
 
           <ModelFileCard
+            key={modelSession}
+            disabled={saving || slicingBusy}
+            onBusyChange={setModelBusy}
             mesh={draft.mesh}
             currentVolumeCm3={draft.model.volumeCm3}
             onLoaded={handleModelLoaded}
@@ -410,9 +587,9 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
             onUseVolume={(volumeCm3) => updateModel({ volumeCm3 })}
           />
 
-          <ScalingEditor product={draft} onScalingChange={(scaling) => set('scaling', scaling)} onModelChange={updateModel} />
+          <ScalingEditor product={pricingDraft} onScalingChange={(scaling) => set('scaling', scaling)} onModelChange={updateModel} />
 
-          <PrintVariantsEditor product={draft} onChange={updateSlicing} disabled={saving} />
+          <PrintVariantsEditor key={`variants-${modelSession}`} product={draft} onChange={updateSlicing} onBusyChange={setSlicingBusy} disabled={saving || modelBusy} />
 
           <section className="card">
             <div className="card__header">
@@ -722,11 +899,11 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
                     ? { layout: lettering, text: lettering.defaultText, sizeMm: lettering.sizeMm, modelMm: letteringModel }
                     : null}
                   meshUrl={draft.mesh?.url}
-                  meshPlate={layoutPlate?.id ?? draft.mesh?.plate}
+                  meshPlate={layoutPlate?.id ?? draft.mesh?.selectedPlates[0]}
                   className="preview--compact"
                 />
-                {draft.mesh && selectedPlateIds(draft.mesh).length > 1 && (
-                  <p className="muted">{t("Showing one plate for placement editing. The base price includes all")} {selectedPlateIds(draft.mesh).length} {t("selected plates.")}</p>
+                {draft.mesh && draft.mesh.selectedPlates.length > 1 && (
+                  <p className="muted">{t("Showing one plate for placement editing. The base price includes all")} {draft.mesh.selectedPlates.length} {t("selected plates.")}</p>
                 )}
                 {previewParts.length > 0 ? (
                   <p className="muted">{t("Showing the colors from the model file, as customers first see them.")}</p>
@@ -736,7 +913,7 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
                       <select value={previewColor.id} onChange={(e) => setPreviewColorId(e.target.value)}>
                         {draft.colors.map((c) => (
                           <option key={c.id} value={c.id}>
-                            {c.name || '(unnamed)'}
+                            {c.name || t("(unnamed)")}
                           </option>
                         ))}
                       </select>

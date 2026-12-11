@@ -1,11 +1,12 @@
 import { nextQueueStart, QUEUE_GAP_MINUTES, scheduleQueue, type QueueSlot } from '../domain/printQueue';
-import type { Order, OrderStatus, Printer, PrinterQueueSummary, PrintJob, QueueEntry } from '../domain/types';
+import { itemName } from '../../../shared/domain/utils/orderItems';
+import type { Order, OrderStatus, OrderSummary, Printer, PrinterQueueSummary, PrintJob, QueueEntry } from '../domain/types';
 import { HttpError } from '../http';
 import { t } from '../i18n';
 import type { Storage } from '../storage';
 
 /** An order that is in a printer's queue. */
-export type QueuedOrder = Order & { printJob: PrintJob };
+export type QueuedOrder = OrderSummary & { printJob: PrintJob };
 
 /** What the admin sends to put an order in a printer's queue. */
 export interface QueueInput {
@@ -19,8 +20,8 @@ const IN_QUEUE: readonly OrderStatus[] = ['queued', 'printing'];
 
 /** Every order in a printer's queue (all printers, or one). */
 export async function queuedOrders(db: Storage, printerId?: string): Promise<QueuedOrder[]> {
-  const lists = await Promise.all(IN_QUEUE.map((status) => db.orders.list({ status, limit: 10_000 })));
-  return lists.flat().filter((order): order is QueuedOrder => Boolean(order.printJob) && (!printerId || order.printJob!.printerId === printerId));
+  const lists = await Promise.all(IN_QUEUE.map((status) => db.orders.summaries({ status }, { limit: 10_000 })));
+  return lists.flatMap((list) => list?.items ?? []).filter((order): order is QueuedOrder => Boolean(order.printJob) && (!printerId || order.printJob!.printerId === printerId));
 }
 
 /**
@@ -67,7 +68,8 @@ export async function planPrintJob(db: Storage, order: Order, status: OrderStatu
       estimatedStart: '',
       previousStatus: current?.previousStatus ?? (IN_QUEUE.includes(order.status) ? 'paid' : order.status),
     };
-    const slot = scheduleQueue([...others, { ...order, printJob: job }], now).find((candidate) => candidate.item.id === order.id)!;
+    const queued: Pick<QueuedOrder, 'id' | 'printJob'>[] = [...others, { id: order.id, printJob: job }];
+    const slot = scheduleQueue(queued, now).find((candidate) => candidate.item.id === order.id)!;
     return { ...job, estimatedStart: slot.start.toISOString() };
   }
   if (status === 'printing') {
@@ -81,14 +83,10 @@ export async function planPrintJob(db: Storage, order: Order, status: OrderStatu
 }
 
 /** What an order prints, in one line: "2 × Spiral Vase, planter.stl × 1". */
-export function orderModels(order: Pick<Order, 'items' | 'project'>): string {
+export function orderModels(order: Pick<OrderSummary, 'items' | 'project'>): string {
   return order.items.map(({ model, quantity }) => {
-    switch (model.source) {
-      case 'catalog': return `${quantity} × ${model.productName}`;
-      case 'printOnDemand': return `${quantity} × ${model.title}`;
-      case 'upload': return `${model.fileName} × ${quantity}`;
-      case 'project': return `${model.file?.name ?? order.project?.title ?? ''} × ${quantity}`;
-    }
+    const name = itemName(model, order.project);
+    return model.source === 'upload' || model.source === 'project' ? `${name} × ${quantity}` : `${quantity} × ${name}`;
   }).join(', ');
 }
 

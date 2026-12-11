@@ -6,7 +6,8 @@ import type { Printer, PrinterModel, PrinterProfiles, PrintPlate } from '../doma
 import { createSeedEmailTemplates, TEMPLATE_KEYS } from '../domain/emailTemplates';
 import { upgradeEmailTemplates } from './legacyEmailTemplates';
 import { createSeedPrintSettings, upgradePrintSettings } from '../domain/printSettings';
-import { FILE_ID, type Storage } from './types';
+import { withCatalogMutation } from '../catalogMutation';
+import type { FileStore, Storage } from './types';
 
 export * from './types';
 
@@ -56,12 +57,14 @@ export async function openStorage(config: StorageConfig): Promise<Storage> {
 
 /** Loads the demo catalog into an empty store (or replaces all products when `reset`). Orders are kept. */
 export async function seedProducts(storage: Storage, { reset = false } = {}): Promise<number> {
-  if (!reset && (await storage.products.count()) > 0) return 0;
-  if (reset) await storage.products.deleteAll();
-  const seed = createSeedProducts();
-  await storage.products.insertMany(seed);
-  if (reset) await pruneModelFiles(storage);
-  return seed.length;
+  return withCatalogMutation(storage, async () => {
+    if (!reset && (await storage.products.count()) > 0) return 0;
+    if (reset) await storage.products.deleteAll();
+    const seed = createSeedProducts();
+    await storage.products.insertMany(seed);
+    if (reset) await pruneModelFiles(storage);
+    return seed.length;
+  });
 }
 
 /**
@@ -102,31 +105,42 @@ export async function seedEmailTemplates(storage: Storage, { reset = false } = {
 /** Uploaded model files are served from here; product meshes point at these URLs. */
 export const MODEL_FILE_URL_PREFIX = '/api/model-files/';
 
+/** The id of an uploaded model file (ids ignore case), or null for any other URL. */
 export function modelFileId(url: string | undefined): string | null {
-  if (!url?.startsWith(MODEL_FILE_URL_PREFIX)) return null;
-  const id = url.slice(MODEL_FILE_URL_PREFIX.length);
-  return FILE_ID.test(id) ? id : null;
+  return url?.match(/^\/api\/model-files\/([a-f0-9]{24})$/i)?.[1].toLowerCase() ?? null;
 }
 
-/** Model file URLs of Print on Demand products (their print files). */
-async function projectMeshUrls({ projectProducts }: Storage): Promise<string[]> {
-  return (await projectProducts.list()).flatMap((product) => (product.mesh ? [product.mesh.url] : []));
+/** A stored file's whole content, or null when it doesn't exist. */
+export async function readFile(store: FileStore, id: string): Promise<Buffer | null> {
+  if (!await store.find(id)) return null;
+  const chunks: Buffer[] = [];
+  for await (const chunk of store.openDownloadStream(id)) chunks.push(Buffer.from(chunk as Uint8Array));
+  return Buffer.concat(chunks);
 }
 
-/** Deletes uploaded model files that no product (catalog or Print on Demand) refers to. */
+/**
+ * Ids of the uploaded model files something besides the catalog products needs: Print on Demand
+ * products (their print files) and orders, whose pinned copies name the file they were made from.
+ */
+async function otherModelFileIds({ projectProducts, orders }: Storage): Promise<Set<string | null>> {
+  const [products, ordered] = await Promise.all([projectProducts.list(), orders.assetSourceUrls()]);
+  return new Set([...products.map((product) => product.mesh?.url), ...ordered].map(modelFileId));
+}
+
+/** Deletes uploaded model files that no product (catalog or Print on Demand) and no order refers to. */
 export async function pruneModelFiles(storage: Storage) {
   const { products, modelFiles } = storage;
-  const urls = [...(await products.meshUrls()), ...(await projectMeshUrls(storage))];
-  const referenced = new Set(urls.map(modelFileId).filter(Boolean));
+  const referenced = await otherModelFileIds(storage);
+  for (const url of await products.meshUrls()) referenced.add(modelFileId(url));
   for (const id of await modelFiles.ids()) {
     if (!referenced.has(id)) await modelFiles.delete(id);
   }
 }
 
-/** Deletes an uploaded model file once no product uses it (duplicated products share one file). */
+/** Deletes an uploaded model file once nothing uses it (duplicated products share one file). */
 export async function releaseModelFile(storage: Storage, url: string | undefined) {
   const id = modelFileId(url);
-  if (!id || (await storage.products.isMeshUrlUsed(url!)) || (await projectMeshUrls(storage)).includes(url!)) return;
+  if (!id || (await storage.products.isMeshUrlUsed(`${MODEL_FILE_URL_PREFIX}${id}`)) || (await otherModelFileIds(storage)).has(id)) return;
   await storage.modelFiles.delete(id);
 }
 

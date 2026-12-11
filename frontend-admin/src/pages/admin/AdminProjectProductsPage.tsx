@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError } from '../../api/client';
 import { LoadState } from '../../components/LoadState';
-import type { ProjectProduct } from '../../types';
+import type { AdminProjectProduct } from '../../types';
 import { formatPrice } from '../../utils/pricing';
 import { formatDateTime, SOURCE_LABELS } from './orderDisplay';
 import { useAdminData } from './useAdminData';
@@ -14,7 +14,7 @@ export function AdminProjectProductsPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function run(product: ProjectProduct, action: () => Promise<ProjectProduct[]>) {
+  async function run(product: AdminProjectProduct, action: () => Promise<AdminProjectProduct[]>) {
     setBusyId(product.id);
     setError(null);
     try {
@@ -28,11 +28,11 @@ export function AdminProjectProductsPage() {
 
   if (state.status !== 'ready') return <div className="admin"><LoadState load={state} onRetry={reload} loadingText={t("Loading Print on Demand products…")} /></div>;
   const products = state.data;
-  const togglePublished = (product: ProjectProduct, published: boolean) => run(product, async () => {
+  const togglePublished = (product: AdminProjectProduct, published: boolean) => run(product, async () => {
     const updated = await api.updateProjectProduct(product.id, { published });
     return products.map((p) => (p.id === updated.id ? updated : p));
   });
-  const remove = (product: ProjectProduct) => {
+  const remove = (product: AdminProjectProduct) => {
     if (!window.confirm(t("Delete \"{0}\"? This cannot be undone.", product.title))) return;
     void run(product, async () => {
       await api.deleteProjectProduct(product.id);

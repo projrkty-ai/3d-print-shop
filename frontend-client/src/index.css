@@ -887,6 +887,8 @@ code,
   padding: 0.75rem 1rem;
   border-radius: 8px;
   margin: 1rem 0;
+  /* Tracking codes are longer than a phone is wide. */
+  overflow-wrap: anywhere;
 }
 
 .banner ul {
@@ -3185,11 +3187,15 @@ textarea {
   }
 }
 
-/* Three navigation links need a second row on narrow phones. */
+/* The navigation needs its own rows on narrow phones. */
 @media (max-width: 560px) {
   .header {
     flex-wrap: wrap;
     gap: 0.4rem;
+  }
+
+  .btn {
+    white-space: normal;
   }
 
   .header__nav a {
@@ -3298,4 +3304,42 @@ textarea {
 
 .ready-print__scale .scale-slider {
   margin-bottom: 0.2rem;
+}
+
+/* Catalog search, filters and sorting. */
+.catalog-controls {
+  display: grid;
+  grid-template-columns: minmax(180px, 2fr) repeat(4, minmax(140px, 1fr));
+  gap: 0.75rem;
+  margin: 0 0 1.5rem;
+}
+
+.catalog-controls input,
+.catalog-controls select {
+  width: 100%;
+}
+
+@media (max-width: 900px) {
+  .catalog-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.config-details__variant small {
+  display: block;
+}
+
+/* Tracking codes have no spaces to wrap at. */
+.order-confirmation .mono {
+  overflow-wrap: anywhere;
+}
+
+/* Every page of the shop is in the navigation: it takes its own row before it would squeeze the search. */
+.header__nav {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.header {
+  flex-wrap: wrap;
 }

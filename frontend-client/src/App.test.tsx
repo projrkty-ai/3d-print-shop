@@ -33,7 +33,7 @@ describe('customer-only application', () => {
     ['/ready-to-print', 'Print on Demand'],
   ])('exposes both feature flows at %s', async (path, title) => {
     history.replaceState(null, '', path);
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([])));
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => Response.json([])));
     await act(async () => root.render(<App />));
     expect(container.querySelector('h1')?.textContent).toBe(title);
     expect(container.querySelector('a[href="/print-your-model"]')).not.toBeNull();
@@ -58,6 +58,39 @@ describe('customer-only application', () => {
     expect(container.textContent).toContain('no longer available');
     expect(container.querySelector('textarea')).toBeNull();
   });
+  it('retains favorites, shows unavailable entries and removes them', async () => {
+    const product = { ...createSeedProducts()[0], published: true };
+    localStorage.setItem('printforge.favorites', JSON.stringify([product.id, 'missing']));
+    history.replaceState(null, '', '/favorites');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([product])));
+    await act(async () => root.render(<App />));
+    expect(container.textContent).toContain(product.name);
+    expect(container.textContent).toContain('This product is no longer available.');
+    const remove = container.querySelector<HTMLButtonElement>('[aria-label="Remove unavailable favorite"]');
+    expect(remove).not.toBeNull();
+    await act(async () => remove?.click());
+    expect(JSON.parse(localStorage.getItem('printforge.favorites')!)).toEqual([product.id]);
+  });
+  it('cancels language changes without saving and reports storage failures', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([])));
+    vi.stubGlobal('confirm', vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true));
+    await act(async () => root.render(<App />));
+    const select = container.querySelector<HTMLSelectElement>('[aria-label="Language"]')!;
+    await act(async () => {
+      select.value = 'pl';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(localStorage.getItem('printforge.language')).toBeNull();
+    const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await act(async () => {
+      select.value = 'pl';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(container.textContent).toContain('Could not save the language preference');
+    storage.mockRestore();
+    warn.mockRestore();
+  });
   it('warns in the cart when a chosen shop texture was withdrawn, before checkout rejects it', async () => {
     const product = createSeedProducts().find((p) => p.id === 'spiral-vase')!;
     const marble = { id: 'marble', name: 'Marble', url: '/api/media-files/marble' };
@@ -68,7 +101,7 @@ describe('customer-only application', () => {
       texture: { source: 'library', ...marble },
       customization: {
         dimensions: { widthMm: 110, depthMm: 110, heightMm: 200 }, colorId: 'white', partColors: {},
-        engravingText: '', engravingFont: 'Georgia', engravingColorId: null, textureDataUrl: null, textureId: 'marble',
+        engravingText: '', engravingFont: 'Georgia', engravingColorId: null, textureDataUrl: null, textureId: 'marble', plates: {},
       },
     }]));
     history.replaceState(null, '', '/cart');
@@ -77,7 +110,7 @@ describe('customer-only application', () => {
     expect(container.textContent).toContain('Shop texture: Marble');
     const warning = container.querySelector('.cart-item [role="alert"]');
     expect(warning?.textContent).toContain('The chosen texture is no longer available.');
-    expect(warning?.querySelector('a')?.getAttribute('href')).toBe('/product/spiral-vase');
+    expect(container.querySelector('.cart-item a.btn')?.getAttribute('href')).toBe('/product/spiral-vase?edit=item-1');
   });
   it('lists our designs with the price of the default configuration at the original size', async () => {
     const products = createSeedProducts().map((product) => ({

@@ -20,7 +20,7 @@ beforeAll(async () => {
   ({ storage: db, stop } = await openTestStorage('print-queue'));
   app = createApp({
     db, adminToken: TOKEN,
-    modelSearch: { search: vi.fn(), projectFromUrl: () => null, project: vi.fn(), downloadFile: vi.fn() },
+    modelSearch: { search: vi.fn(), popular: vi.fn(), projectFromUrl: () => null, project: vi.fn(), downloadFile: vi.fn() },
     mailer: {
       transport: 'smtp', from: 'shop@example.com',
       async send(message) {
@@ -49,7 +49,7 @@ afterEach(() => {
 const customer = { name: 'Anna Nowak', email: 'anna@example.com', address: { line1: 'Długa 1', city: 'Kraków', postalCode: '30-001', country: 'Poland' } };
 const vase: Customization = {
   dimensions: { widthMm: 110, depthMm: 110, heightMm: 200 }, colorId: 'white', partColors: {},
-  engravingText: '', engravingFont: 'Georgia', engravingColorId: null, textureDataUrl: null,
+  engravingText: '', engravingFont: 'Georgia', engravingColorId: null, textureDataUrl: null, plates: {},
 };
 const placeOrder = async (quantity = 1) =>
   (await request(app).post('/api/orders').send({ customer, items: [{ productId: 'spiral-vase', customization: vase, quantity }] }).expect(201)).body as Order;
@@ -62,6 +62,9 @@ async function printers() {
   const create = async (name: string) => (await request(app).post('/api/printers').set(admin).send({ name, modelId: model.id }).expect(201)).body as PrinterWithModel;
   return [await create('U1-01'), await create('U1-02')];
 }
+
+/** Queueing an order before it is paid is a correction, with the reason kept in its history. */
+const unpaid = { correction: true, reason: 'Pays on collection' };
 
 describe('print queues', () => {
   it('queues orders on a printer one after another, an hour apart, and tells the customer when they print', async () => {
@@ -84,7 +87,7 @@ describe('print queues', () => {
     expect(previewed.body).toContain(`around ${formatMoment(NOW.getTime())}. Printing takes about 2 h 5 min, so it should be printed by ${formatMoment(Date.parse(at(125)))}.`);
     expect(await db.orders.get(first.id)).toMatchObject({ status: 'received' });
 
-    const queued = (await patch(first, { status: 'queued', queue: { printerId: u1.id, printMinutes: 125 }, notify: true }).expect(200)).body as Order;
+    const queued = (await patch(first, { ...unpaid, status: 'queued', queue: { printerId: u1.id, printMinutes: 125 }, notify: true }).expect(200)).body as Order;
     expect(queued.printJob).toEqual({
       printerId: u1.id, printerName: 'U1-01', queuedAt: NOW.toISOString(), printMinutes: 125, startedAt: null, estimatedStart: NOW.toISOString(),
       previousStatus: 'received',
@@ -95,7 +98,7 @@ describe('print queues', () => {
     // A measured order prints as long as its measurements say (one copy × copies); it goes last, after the break.
     const second = await placeOrder(2);
     await request(app).put(`/api/orders/${second.id}/items/0/review`).set(admin).send({ printMinutes: 45, filaments: [{ key: 'PLA', grams: 30 }] }).expect(200);
-    const next = (await patch(second, { status: 'queued', queue: { printerId: u1.id } }).expect(200)).body as Order;
+    const next = (await patch(second, { ...unpaid, status: 'queued', queue: { printerId: u1.id } }).expect(200)).body as Order;
     expect(next.printJob).toMatchObject({ printMinutes: 90, estimatedStart: at(185) });
 
     const { entries, gapMinutes, printer } = await queue(u1);
@@ -116,7 +119,7 @@ describe('print queues', () => {
     const [u1, u2] = await printers();
     const [a, b, c] = [await placeOrder(), await placeOrder(), await placeOrder()];
     await patch(a, { status: 'paid' }).expect(200);
-    for (const order of [a, b, c]) await patch(order, { status: 'queued', queue: { printerId: u1.id, printMinutes: 60 } }).expect(200);
+    for (const order of [a, b, c]) await patch(order, { ...(order !== a && unpaid), status: 'queued', queue: { printerId: u1.id, printMinutes: 60 } }).expect(200);
 
     // The second order is printed first: it moves to the front, the others wait for it.
     vi.setSystemTime(new Date(at(10)));

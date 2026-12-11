@@ -1,5 +1,5 @@
 import { t } from '../i18n';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { Customer } from '../types';
 
 export const emptyCustomer: Customer = {
@@ -18,13 +18,24 @@ export function Field({ label, children, wide }: { label: string; children: Reac
   );
 }
 
+/** Countries offered in the cart's list, stored as codes; any other country can be typed. */
+const COUNTRIES = [
+  ['PL', 'Poland'], ['DE', 'Germany'], ['GB', 'United Kingdom'], ['US', 'United States'],
+  ['FR', 'France'], ['CZ', 'Czechia'], ['SK', 'Slovakia'], ['AT', 'Austria'],
+] as const;
+const OTHER_COUNTRY = 'other';
+
 interface Props {
   customer: Customer;
   onChange: (update: (customer: Customer) => Customer) => void;
+  disabled?: boolean;
+  /** Offers the usual countries in a list instead of a text field alone. */
+  countryList?: boolean;
 }
 
 /** Contact and shipping inputs, laid out in the parent's `checkout__grid`. */
-export function CustomerFields({ customer, onChange }: Props) {
+export function CustomerFields({ customer, onChange, disabled, countryList }: Props) {
+  const [otherCountry, setOtherCountry] = useState(false);
   const setField = (field: 'name' | 'email' | 'phone', value: string) => onChange((c) => ({ ...c, [field]: value }));
   const setAddress = (field: keyof Customer['address'], value: string) =>
     onChange((c) => ({ ...c, address: { ...c.address, [field]: value } }));
@@ -32,29 +43,46 @@ export function CustomerFields({ customer, onChange }: Props) {
   return (
     <>
       <Field label={t("Full name")}>
-        <input required value={customer.name} onChange={(e) => setField('name', e.target.value)} autoComplete="name" />
+        <input disabled={disabled} required value={customer.name} onChange={(e) => setField('name', e.target.value)} autoComplete="name" />
       </Field>
       <Field label={t("Email")}>
-        <input required type="email" value={customer.email} onChange={(e) => setField('email', e.target.value)} autoComplete="email" />
+        <input disabled={disabled} required type="email" value={customer.email} onChange={(e) => setField('email', e.target.value)} autoComplete="email" />
       </Field>
       <Field label={t("Phone (optional)")}>
-        <input type="tel" value={customer.phone} onChange={(e) => setField('phone', e.target.value)} autoComplete="tel" />
+        <input disabled={disabled} type="tel" value={customer.phone} onChange={(e) => setField('phone', e.target.value)} autoComplete="tel"
+          inputMode="tel" pattern="\+?[0-9 \(\)\-]{5,40}" />
       </Field>
       <Field label={t("Address")} wide>
-        <input required value={address.line1} onChange={(e) => setAddress('line1', e.target.value)} autoComplete="address-line1" />
+        <input disabled={disabled} required value={address.line1} onChange={(e) => setAddress('line1', e.target.value)} autoComplete="address-line1" />
       </Field>
       <Field label={t("Apartment, suite, etc. (optional)")} wide>
-        <input value={address.line2} onChange={(e) => setAddress('line2', e.target.value)} autoComplete="address-line2" />
+        <input disabled={disabled} value={address.line2} onChange={(e) => setAddress('line2', e.target.value)} autoComplete="address-line2" />
       </Field>
       <Field label={t("City")}>
-        <input required value={address.city} onChange={(e) => setAddress('city', e.target.value)} autoComplete="address-level2" />
+        <input disabled={disabled} required value={address.city} onChange={(e) => setAddress('city', e.target.value)} autoComplete="address-level2" />
       </Field>
       <Field label={t("Postal code")}>
-        <input required value={address.postalCode} onChange={(e) => setAddress('postalCode', e.target.value)} autoComplete="postal-code" />
+        <input disabled={disabled} required value={address.postalCode} onChange={(e) => setAddress('postalCode', e.target.value)} autoComplete="postal-code" />
       </Field>
-      <Field label={t("Country")}>
-        <input required value={address.country} onChange={(e) => setAddress('country', e.target.value)} autoComplete="country-name" />
-      </Field>
+      {countryList && (
+        <Field label={t("Country")}>
+          <select disabled={disabled} required value={otherCountry ? OTHER_COUNTRY : address.country} autoComplete="country"
+            onChange={(e) => {
+              const other = e.target.value === OTHER_COUNTRY;
+              setOtherCountry(other);
+              setAddress('country', other ? '' : e.target.value);
+            }}>
+            <option value="">{t("Select country")}</option>
+            {COUNTRIES.map(([code, name]) => <option key={code} value={code}>{t(name)}</option>)}
+            <option value={OTHER_COUNTRY}>{t("Other country…")}</option>
+          </select>
+        </Field>
+      )}
+      {(!countryList || otherCountry) && (
+        <Field label={countryList ? t("Country name") : t("Country")}>
+          <input disabled={disabled} required value={address.country} maxLength={100} onChange={(e) => setAddress('country', e.target.value)} autoComplete="country-name" />
+        </Field>
+      )}
     </>
   );
 }
@@ -68,13 +96,15 @@ export function customerForSubmission(customer: Customer): Customer {
   };
 }
 
-export const customerForApi = customerForSubmission;
-
-/** Shows an API error with its per-field or per-item details. */
-export function ErrorBanner({ message, details }: { message: string; details: string[] }) {
+/**
+ * Shows an API error with its per-field or per-item details; `uncertain` when the order may have been
+ * placed although its confirmation never arrived.
+ */
+export function ErrorBanner({ message, details, uncertain }: { message: string; details: string[]; uncertain?: boolean }) {
   return (
     <div className="banner banner--error" role="alert">
       <strong>{message}</strong>
+      {uncertain && <p>{t("Your order may already have been placed. Try again here: it won't be ordered twice, and you'll get your tracking code.")}</p>}
       {details.length > 0 && (
         <ul>
           {details.map((d) => (

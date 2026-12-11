@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
-import type { ExternalProject, PricingSettings, ProjectOrderItem, ProjectProduct } from '../../types';
+import type { ExternalProject, PricingSettings, ProjectOrderItem, AdminProjectProduct } from '../../types';
 import { AdminPricingPage } from './AdminPricingPage';
 import { AdminProjectProductsPage } from './AdminProjectProductsPage';
 import { AdminProjectProductPage } from './AdminProjectProductPage';
@@ -85,7 +85,7 @@ describe('Print on Demand products and pricing', () => {
       id: 'pp-1', title: 'Planter kit', description: '', published: false, project, items: projectItems,
       measurements: { printMinutes: 150, filaments: [{ material: 'PETG', grams: 120 }, { material: 'TPU', grams: 40 }] },
       pricing: review, sourceOrder: { id: 'po-1', number: 'PJ-261106-K7QX' }, createdAt: '2026-11-06T12:00:00.000Z', updatedAt: '2026-11-06T12:00:00.000Z',
-    } satisfies ProjectProduct;
+    } satisfies AdminProjectProduct;
     vi.spyOn(api, 'listProjectProducts').mockResolvedValue([product]);
     const update = vi.spyOn(api, 'updateProjectProduct').mockResolvedValue({ ...product, published: true });
     await act(async () => root.render(<MemoryRouter><AdminProjectProductsPage /></MemoryRouter>));
@@ -105,7 +105,7 @@ describe('Print on Demand products and pricing', () => {
       id: 'pp-1', title: 'Planter kit', description: '', published: true, project, items: projectItems,
       measurements: { printMinutes: 150, filaments: [{ material: 'PETG' as const, grams: 120 }, { material: 'TPU' as const, grams: 40 }] },
       pricing: review, sourceOrder: { id: 'po-1', number: 'PJ-261106-K7QX' }, createdAt: '2026-11-06T12:00:00.000Z', updatedAt: '2026-11-06T12:00:00.000Z',
-    } satisfies ProjectProduct;
+    } satisfies AdminProjectProduct;
     vi.spyOn(api, 'getProjectProduct').mockResolvedValue(product);
     vi.spyOn(api, 'getPricing').mockResolvedValue(pricing);
     const update = vi.spyOn(api, 'updateProjectProduct').mockImplementation(async (_id, changes) => ({ ...product, ...changes, pricing: { ...review, total: 20.6 } }));
@@ -145,12 +145,12 @@ describe('Print on Demand products and pricing', () => {
       pricing: review, sourceOrder: { id: 'po-1', number: 'PJ-261106-K7QX' }, createdAt: '2026-11-06T12:00:00.000Z', updatedAt: '2026-11-06T12:00:00.000Z',
       mesh: {
         url: '/api/model-files/aaaaaaaaaaaaaaaaaaaaaaaa', format: '3mf' as const, fileName: 'planter.3mf', sizeBytes: 2048, triangleCount: 12, parts: [],
-        plates: [{ id: 1, name: 'Pot', objectCount: 1 }, { id: 2, name: 'Saucer', objectCount: 1 }], plate: 1, selectedPlates: [1, 2],
+        plates: [{ id: 1, name: 'Pot', objectCount: 1, parts: [] }, { id: 2, name: 'Saucer', objectCount: 1, parts: [] }], selectedPlates: [1, 2],
       },
       model: { widthMm: 120, depthMm: 120, heightMm: 150, volumeCm3: 200 },
       scaling: { enabled: true, minScale: 0.5, maxScale: 1.2 },
       slicing: [plate(1, [variant('fine', 120, 100)]), plate(2, [variant('std', 30, 20)])],
-    } satisfies ProjectProduct;
+    } satisfies AdminProjectProduct;
     vi.spyOn(api, 'getProjectProduct').mockResolvedValue(product);
     vi.spyOn(api, 'getPricing').mockResolvedValue(pricing);
     const update = vi.spyOn(api, 'updateProjectProduct').mockImplementation(async (_id, changes) => ({ ...product, ...changes }));

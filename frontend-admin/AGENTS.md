@@ -7,12 +7,12 @@ This file applies throughout the administrator application. Read [README.md](REA
 
 - Standalone Node 22+ tooling; React 19, TypeScript, Vite, React Router, Three.js,
   React Three Fiber and drei. Keep this a client-rendered admin SPA.
-- All types, validation, preview helpers, assets and dependencies belong to this application.
-  No imports from backend/storefront source, shared packages, workspaces, symlinks or
-  parent build requirements. Duplicate domain helpers are intentional independent copies.
+- Shared domain and browser source lives in `../shared/`; application-specific rules,
+  assets and dependencies stay local. Do not import backend/storefront source or add a
+  parent build requirement. Shared browser code uses the `@app` alias for local services
+  and localization.
 - HTTP/JSON is the integration boundary. For schema/pricing changes, identify affected
-  backend/customer consumers and coordinate only the requested cross-application changes,
-  without introducing source coupling.
+  backend/customer consumers and coordinate the affected shared and local implementations.
 - No customer cart, checkout, order-submission flow or customer draft storage belongs here.
   Unpublished product previews must remain local, authenticated admin routes.
 
@@ -22,7 +22,7 @@ Run commands in this directory.
 
 | Purpose | Command |
 |---|---|
-| Install from lockfile when needed | `npm ci` |
+| Install from lockfile when needed | `npm ci --workspaces=false` |
 | Development (port 5174) | `npm run dev` |
 | Authentication/routes and API asset origins | `npm test -- src/App.test.tsx src/api/urls.test.ts` |
 | Editor, per-plate placement and linked scaling | `npm test -- src/pages/admin/ProductEditorPage.test.tsx` |
@@ -56,27 +56,34 @@ must never contain `ADMIN_TOKEN`; the key is entered by the administrator at sig
 | WYSIWYG description / product media / carousel preview | [src/components/DescriptionEditor.tsx](src/components/DescriptionEditor.tsx), [src/components/ProductMediaManager.tsx](src/components/ProductMediaManager.tsx), [src/components/ProductDescription.tsx](src/components/ProductDescription.tsx), [src/utils/productDescription.ts](src/utils/productDescription.ts) |
 | Model analysis / decoration controls | [src/pages/admin/ModelFileCard.tsx](src/pages/admin/ModelFileCard.tsx), [src/pages/admin/DecorationLayoutEditor.tsx](src/pages/admin/DecorationLayoutEditor.tsx) |
 | Interactive admin-only product preview | [src/pages/ProductPreviewPage.tsx](src/pages/ProductPreviewPage.tsx) |
-| Unified orders and cancel-safe fetching | [src/pages/admin/AdminOrderPage.tsx](src/pages/admin/AdminOrderPage.tsx), [src/pages/admin/AdminOrdersPage.tsx](src/pages/admin/AdminOrdersPage.tsx), [src/pages/admin/useAdminData.ts](src/pages/admin/useAdminData.ts) |
-| Printer models and queues | [src/pages/admin/AdminPrinterModelsPage.tsx](src/pages/admin/AdminPrinterModelsPage.tsx), [src/pages/admin/AdminPrintersPage.tsx](src/pages/admin/AdminPrintersPage.tsx), [src/pages/admin/AdminPrinterQueuePage.tsx](src/pages/admin/AdminPrinterQueuePage.tsx) |
+| Orders, production workflow and cancel-safe fetching | [src/pages/admin/AdminOrderPage.tsx](src/pages/admin/AdminOrderPage.tsx), [src/pages/admin/AdminOrdersPage.tsx](src/pages/admin/AdminOrdersPage.tsx), [src/pages/admin/useAdminData.ts](src/pages/admin/useAdminData.ts) |
+| Status form with email and corrections / measurements / proofs, inspections and remakes | [src/pages/admin/OrderProcessing.tsx](src/pages/admin/OrderProcessing.tsx), [src/pages/admin/OrderMeasurements.tsx](src/pages/admin/OrderMeasurements.tsx), [src/pages/admin/ProductionWorkflow.tsx](src/pages/admin/ProductionWorkflow.tsx) |
+| Shop rates, printer models and queues | [src/pages/admin/AdminPricingPage.tsx](src/pages/admin/AdminPricingPage.tsx), [src/pages/admin/AdminPrintersPage.tsx](src/pages/admin/AdminPrintersPage.tsx), [src/pages/admin/AdminPrinterModelsPage.tsx](src/pages/admin/AdminPrinterModelsPage.tsx), [src/pages/admin/AdminPrinterQueuePage.tsx](src/pages/admin/AdminPrinterQueuePage.tsx) |
+| Scaling, print variants and shop textures of a product | [src/pages/admin/ScalingEditor.tsx](src/pages/admin/ScalingEditor.tsx), [src/pages/admin/PrintVariantsEditor.tsx](src/pages/admin/PrintVariantsEditor.tsx), [src/pages/admin/TextureLibraryEditor.tsx](src/pages/admin/TextureLibraryEditor.tsx) |
+| Unsaved edits and recovery | [src/pages/admin/useUnsavedProduct.ts](src/pages/admin/useUnsavedProduct.ts), [src/utils/productRecovery.ts](src/utils/productRecovery.ts) |
 | Snapshot display | [src/components/ConfiguredItem.tsx](src/components/ConfiguredItem.tsx) |
 | Local types, domain calculations, geometry and painting | [src/types.ts](src/types.ts), [src/config.ts](src/config.ts), [src/utils/](src/utils/) |
 | Styles / private test models | [src/index.css](src/index.css), [fixtures/models/](fixtures/models/) |
 
 ## Authentication and data safety
 
-The admin tabs include unified Orders, email templates, Print on Demand products,
-pricing, printers and printer models. Print options share the Pricing tab. Former
-custom/project-order list routes redirect to source-filtered Orders; former detail
-routes redirect to the unified detail page. Ready-to-print addresses redirect to
-Print on Demand. Preserve these redirects and active-tab states.
-Every order source shares processing, statuses, emails and the log book, while
-source-specific model loading and slicing remain distinct.
+The admin tabs are Products, Orders, Email templates, Print on Demand, Reports, Reviews, Media,
+Pricing (with print options), Slicer test and Printers (with printer models and queues). Keep
+exactly one tab current on every page. Former custom/project-order list routes redirect to
+source-filtered Orders; former detail routes redirect to the unified detail page. Print-option
+and Ready-to-print addresses redirect to Pricing and Print on Demand. Preserve these redirects.
+Every order source shares processing, statuses, emails, the log book and the production
+workflow, while source-specific model loading and slicing remain distinct. Only catalog orders
+have manufacturing packages.
+The status form offers regular transitions from `shared/domain/orderWorkflow.ts`; others are
+explicit corrections with a reason. The internal `reason` and the customer's `note` are separate:
+never send one as the other. Send the order's revision with every change and keep the 409 path.
 The `/admin/slicer` tool estimates local STL/3MF files in a Web Worker without uploading
 or storing them. Its engine is a vendored copy refreshed by `npm run sync-frontend` in
 `../slicer`; do not edit generated engine files or import sibling application source.
 Product editors slice per-plate printer/process/filament matrices into print variants,
-including scaling endpoints. Order review slices the ordered model and settings;
-uploaded printer-model profile archives are shared by all printers of that model.
+including scaling endpoints. Order review slices the ordered model and settings. Uploaded printer-model profile archives are shared by all
+printers of that model.
 
 - `/` redirects to `/admin`; `/product/:productId` previews remain behind `AdminLayout`.
   Never send the admin token to the shop via URL/query string, external link or build
@@ -123,15 +130,16 @@ uploaded printer-model profile archives are shared by all printers of that model
 - Analyze a picked model locally and preview with an object URL. Upload only on Save,
   replace the blob URL with the API result, then save metadata. Revoke owned blob URLs
   on replacement/unmount. Do not upload on file selection or delete a shared backend
-  file directly from the browser.
+  file directly from the browser. The model card caches the bytes and analysis of the
+  file it last read: remount it whenever the whole draft is replaced (discard, recovery
+  restore, server reload) so a dropped upload is never reanalyzed into another model.
 - One or more selected 3MF plates form one product set. Changing selection reanalyzes
   dimensions/volume and keeps existing layout by plate ID plus renamed part labels.
   Replacing the file clears old plate layouts. Do not persist embedded plate thumbnails.
 - Use the max extent per axis for set dimensions and sum plate volume. Do not use
   side-by-side preview bounds as manufacturing dimensions. Quantities count complete
   sets, all plates share a scale, and fees remain once per set/filament as implemented.
-- Keep legacy `mesh.plate`, omitted `selectedPlates` and root customization fallbacks.
-  Reject an empty explicit plate set; do not silently include unselected archive objects.
+- Reject an empty plate set for project files; do not silently include unselected archive objects.
 - Text position/alignment belongs inside **Engraving**, texture center/size inside
   **Picture texture**. Their plate selectors and live preview stay synchronized. Disabling
   an option hides controls without erasing the draft's settings.
@@ -142,15 +150,21 @@ uploaded printer-model profile archives are shared by all printers of that model
   sets both percentages; reenabling matches height to current width. Merely mounting
   controls or opening an old product must not rewrite saved independent dimensions.
 - Layout is per plate; products without plates use the root layout. Missing text settings
-  preserve centered text; missing texture settings preserve repeating texture. Reset
+  preserve centered text; missing texture settings keep the default front placement. Reset
   removes only the targeted override and keeps the other decoration intact.
 - Preview pricing is informational. The backend validates and reprices orders; product
   edits must not rewrite historical appearance/layout snapshots in existing orders.
 - Sliced products price selected print variants, interpolating measurements within
-  administrator-defined scaling bounds; unsliced products retain legacy pricing.
+  administrator-defined scaling bounds; unsliced products are priced by volume with the shop rates.
   Keep variant matrices, scaling controls and payload validation synchronized.
 - Queue actions operate through authenticated APIs, preserve confirmation and failure
   states, and show estimated timing with the one-hour break between prints.
+- Drafts, their base version, the conflicting server version and restored recovery drafts all
+  go through `editableProduct`, so the scale range shown for an older product is not an unsaved
+  change. `catalogPricing` is derived by the server: never save it or show it as a difference.
+  New product fields need a validator in `productRecovery.ts`.
+- Block Save and draft replacement while textures upload or variants are sliced; those results
+  belong to the draft and model file they were started with.
 
 ## Rendering and implementation conventions
 

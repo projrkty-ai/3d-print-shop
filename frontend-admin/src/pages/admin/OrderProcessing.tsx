@@ -1,14 +1,14 @@
 import { t } from '../../i18n';
 import { useEffect, useId, useState } from 'react';
 import { api, ApiError, type QueueInput } from '../../api/client';
-import { ORDER_STATUSES, type LogEntry, type Order, type OrderStatus, type Printer, type StatusEmailPreview } from '../../types';
+import { ORDER_STATUSES, type LogEntry, type Order, type OrderStatus, type PrinterWithModel, type StatusEmailPreview } from '../../types';
 import { formatPrice } from '../../utils/pricing';
-import { formatDuration } from '../../utils/projectPricing';
+import { needsCorrection } from '../../../../shared/domain/orderWorkflow';
 import { deliveryText, missingValueText, useMailDelivery } from './logBookData';
-import { formatDateTime, formatOrderPrice, STATUS_LABELS } from './orderDisplay';
-import { durationUnits } from './PricingBreakdown';
+import { formatDateTime, formatDuration, formatOrderPrice, STATUS_LABELS } from './orderDisplay';
 
-type Banner = { kind: 'success' | 'error'; text: string; details?: string[] } | null;
+/** `refused`: the order's current state doesn't allow the change, perhaps because someone else changed it. */
+type Banner = { kind: 'success' | 'error'; text: string; details?: string[]; refused?: boolean } | null;
 
 interface Props {
   order: Order;
@@ -25,6 +25,8 @@ function parsePrice(text: string): number | null | undefined {
   return Number.isFinite(value) && value >= 0 ? Math.round(value * 100) / 100 : undefined;
 }
 
+const minutesText = (minutes: number | null) => (minutes === null ? '' : String(minutes));
+
 const priceText = (price: number | null) => (price === null ? '' : String(price));
 
 /** Minutes the whole order prints by the shop's measurements (one copy × copies), or null while an item is not measured. */
@@ -40,7 +42,7 @@ function parseMinutes(text: string): number | undefined {
 }
 
 /** "U1-01 (Snapmaker U1) — 2 in the queue, next start Nov 10, 2026, 2:00 PM" */
-function printerOption(printer: Printer): string {
+function printerOption(printer: PrinterWithModel): string {
   const queue = printer.queue.length === 0 ? t("queue empty") : t("{0} in the queue", printer.queue.length);
   return `${printer.name}${printer.model ? ` (${printer.model.name})` : ''} — ${queue}, ${t("next start {0}", formatDateTime(printer.queue.nextStart))}`;
 }
@@ -51,7 +53,8 @@ const PREVIEW_DELAY_MS = 300;
 /**
  * Processing an order, the same for every source: its status — optionally emailing the customer the
  * status template, with a preview of exactly what will be sent — the price of orders that need a
- * quote, the internal note, and messages to the customer.
+ * quote, the tracking link, the internal note, and messages to the customer. Status changes outside
+ * the usual way are corrections: they are offered on request and need a reason, which stays internal.
  */
 export function OrderProcessing({ order, onSaved, onLogChanged }: Props) {
   const orderId = order.id;
@@ -62,10 +65,13 @@ export function OrderProcessing({ order, onSaved, onLogChanged }: Props) {
   const [status, setStatus] = useState<OrderStatus>(savedStatus);
   const [adminNote, setAdminNote] = useState(savedAdminNote);
   const [priceInput, setPriceInput] = useState(priceText(order.price.total));
+  const [trackingUrl, setTrackingUrl] = useState(order.trackingUrl ?? '');
+  const [correction, setCorrection] = useState(false);
+  const [reason, setReason] = useState('');
   const measuredMinutes = measuredPrintMinutes(order);
   const [printerId, setPrinterId] = useState(order.printJob?.printerId ?? '');
-  const [minutesInput, setMinutesInput] = useState(measuredMinutes === null ? '' : String(measuredMinutes));
-  const [printers, setPrinters] = useState<Printer[] | null>(null);
+  const [minutesInput, setMinutesInput] = useState(minutesText(measuredMinutes));
+  const [printers, setPrinters] = useState<PrinterWithModel[] | null>(null);
   const [printersError, setPrintersError] = useState<string | null>(null);
   const [notify, setNotify] = useState(true);
   const [note, setNote] = useState('');
@@ -77,10 +83,25 @@ export function OrderProcessing({ order, onSaved, onLogChanged }: Props) {
   const delivery = useMailDelivery();
   const ids = { status: useId(), note: useId(), adminNote: useId() };
 
+  // The order also changes outside this form (measurements, production workflow, reloading): fields
+  // nobody edited follow it, so saving can't undo another administrator's change.
+  const [shown, setShown] = useState(order);
+  if (shown !== order) {
+    setShown(order);
+    if (status === shown.status) setStatus(order.status);
+    if (adminNote === shown.adminNote) setAdminNote(order.adminNote);
+    if (trackingUrl === (shown.trackingUrl ?? '')) setTrackingUrl(order.trackingUrl ?? '');
+    if (priceInput === priceText(shown.price.total)) setPriceInput(priceText(order.price.total));
+    if (printerId === (shown.printJob?.printerId ?? '')) setPrinterId(order.printJob?.printerId ?? '');
+    if (minutesInput === minutesText(measuredPrintMinutes(shown))) setMinutesInput(minutesText(measuredMinutes));
+  }
+
   const price = quoting ? parsePrice(priceInput) : order.price.total;
   const priceInvalid = price === undefined;
   const priceChanged = quoting && !priceInvalid && price !== order.price.total;
   const statusChanged = status !== savedStatus;
+  const correcting = statusChanged && needsCorrection(order, status);
+  const trackingChanged = trackingUrl !== (order.trackingUrl ?? '');
   // Queueing: joining a printer's queue (or moving to another printer's) needs the printer and the print time.
   const queueing = status === 'queued';
   const joining = queueing && printerId !== '' && printerId !== order.printJob?.printerId;
@@ -95,8 +116,9 @@ export function OrderProcessing({ order, onSaved, onLogChanged }: Props) {
   const missing = emailing ? (preview?.missing ?? []) : [];
   // Like the server: an order is only quoted with a price.
   const needsPrice = status === 'quoted' && quote === null;
-  const dirty = statusChanged || adminNote !== savedAdminNote || priceChanged || joining;
-  const canSave = dirty && !busy && !priceInvalid && !needsPrice && !needsPrinter && !minutesInvalid && (!emailing || (upToDate && missing.length === 0));
+  const dirty = statusChanged || adminNote !== savedAdminNote || trackingChanged || priceChanged || joining;
+  const canSave = dirty && !busy && !priceInvalid && !needsPrice && !needsPrinter && !minutesInvalid && (!correcting || reason.trim() !== '')
+    && (!emailing || (upToDate && missing.length === 0));
 
   // The printers to queue on, with their queues, once the admin chooses "In queue".
   useEffect(() => {
@@ -129,17 +151,43 @@ export function OrderProcessing({ order, onSaved, onLogChanged }: Props) {
     // `previewKey` stands for the queue choice.
   }, [emailing, orderId, status, note, quote, previewKey]);
 
+  /** Someone else changed the order: shows it as it is now and keeps what was typed here. */
+  async function loadLatest() {
+    setBusy(true);
+    try {
+      onSaved(await api.getOrder(orderId));
+      await onLogChanged();
+      setBanner({ kind: 'success', text: t("Latest order loaded; review before retrying.") });
+    } catch (err) {
+      setBanner({ kind: 'error', text: err instanceof ApiError ? err.message : t("Reload failed."), refused: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function save() {
+    if (statusChanged && !window.confirm([
+      t("Change the status from {0} to {1}?", STATUS_LABELS[savedStatus], STATUS_LABELS[status]),
+      correcting && t("This is an explicit correction."),
+      status === 'paid' && t("Paid is a manual operational status, not a payment confirmation."),
+    ].filter(Boolean).join(' '))) return;
     setBusy(true);
     setBanner(null);
     try {
       const saved = await api.updateOrder(orderId, {
-        status, adminNote, ...(priceChanged && { price }), ...(queue && { queue }),
+        status, adminNote, revision: order.workflow?.revision ?? 0,
+        ...(trackingChanged && { trackingUrl }), ...(priceChanged && { price }), ...(queue && { queue }),
+        ...(correcting && { correction: true }), ...(statusChanged && reason.trim() && { reason }),
         ...((statusChanged || joining) && { notify, ...(notify && note.trim() && { note }) }),
       });
       onSaved(saved);
+      setStatus(saved.status);
+      setAdminNote(saved.adminNote);
+      setTrackingUrl(saved.trackingUrl ?? '');
       setPriceInput(priceText(saved.price.total));
       setPrinterId(saved.printJob?.printerId ?? '');
+      setCorrection(false);
+      setReason('');
       // Queues changed: reload them next time.
       setPrinters(null);
       const entries = await onLogChanged();
@@ -151,7 +199,7 @@ export function OrderProcessing({ order, onSaved, onLogChanged }: Props) {
       setNote('');
     } catch (err) {
       setBanner(err instanceof ApiError
-        ? { kind: 'error', text: err.message, details: err.details }
+        ? { kind: 'error', text: err.message, details: err.details, refused: err.status === 409 }
         : { kind: 'error', text: t("Could not save the changes.") });
     } finally {
       setBusy(false);
@@ -169,16 +217,28 @@ export function OrderProcessing({ order, onSaved, onLogChanged }: Props) {
         </p>
       )}
       {banner && <ProcessingBanner banner={banner} />}
+      {banner?.refused && (
+        <p><button type="button" className="btn btn--small" disabled={busy} onClick={() => void loadLatest()}>{t("Load the latest order")}</button></p>
+      )}
 
       <div className="order-processing__grid">
         <div>
           <label className="field">
             <span>{t("Status")}</span>
-            <select id={ids.status} value={status} onChange={(e) => setStatus(e.target.value as OrderStatus)}>
-              {ORDER_STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
+            <select id={ids.status} value={status} disabled={busy} onChange={(e) => setStatus(e.target.value as OrderStatus)}>
+              {ORDER_STATUSES.filter((s) => correction || s === status || !needsCorrection(order, s))
+                .map((s) => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
             </select>
             {needsPrice && <small className="field__help is-error" role="alert">{t("Set the price before marking the order as quoted.")}</small>}
           </label>
+          <label className="checkbox">
+            <input type="checkbox" checked={correction} disabled={busy} onChange={(e) => {
+              setCorrection(e.target.checked);
+              if (!e.target.checked) setStatus(savedStatus);
+            }} />
+            {t("Explicit status correction (reason required)")}
+          </label>
+          <p className="muted">{t("Paid is recorded manually. Printing requires current proof approval when enabled; fulfillment requires inspection clearance.")}</p>
           {queueing && (
             <QueueFields order={order} printers={printers} printersError={printersError} printerId={printerId} onPrinter={setPrinterId}
               joining={joining} minutesInput={minutesInput} onMinutes={setMinutesInput} measuredMinutes={measuredMinutes}
@@ -218,13 +278,20 @@ export function OrderProcessing({ order, onSaved, onLogChanged }: Props) {
             </p>
           )}
           <label className="field">
+            <span>{t("Shipment tracking URL (optional)")}</span>
+            <input type="url" disabled={busy} maxLength={2000} value={trackingUrl} onChange={(e) => setTrackingUrl(e.target.value)} placeholder="https://" />
+            <small className="field__help">{t("Customers with the order tracking code can see this link. Use HTTPS.")}</small>
+          </label>
+          <label className="field">
             <span>{t("Internal note")}</span>
             <textarea
               id={ids.adminNote}
+              name="adminNote"
+              disabled={busy}
               rows={3}
               value={adminNote}
               onChange={(e) => setAdminNote(e.target.value)}
-              placeholder={t("Not shown to the customer")}
+              placeholder={t("Tracking number, print notes… (not shown to the customer)")}
               maxLength={5000}
             />
           </label>
@@ -232,8 +299,18 @@ export function OrderProcessing({ order, onSaved, onLogChanged }: Props) {
 
         {(statusChanged || joining) && (
           <div className="status-email">
+            {statusChanged && (
+              <label className="field">
+                <span>
+                  {t("Transition / correction reason")}{' '}
+                  <small className="muted">{correcting ? t("(required)") : t("(optional)")}</small>
+                </span>
+                <textarea name="reason" rows={2} disabled={busy} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={5000} />
+                <small className="field__help">{t("Kept in the order's history; the customer never sees it.")}</small>
+              </label>
+            )}
             <label className="status-email__notify">
-              <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
+              <input type="checkbox" checked={notify} disabled={busy} onChange={(e) => setNotify(e.target.checked)} />
               {t("Email the customer about this change")}
             </label>
             {notify && (
@@ -277,7 +354,7 @@ export function OrderProcessing({ order, onSaved, onLogChanged }: Props) {
  */
 function QueueFields({ order, printers, printersError, printerId, onPrinter, joining, minutesInput, onMinutes, measuredMinutes, minutesInvalid, needsPrinter }: {
   order: Order;
-  printers: Printer[] | null;
+  printers: PrinterWithModel[] | null;
   printersError: string | null;
   printerId: string;
   onPrinter: (id: string) => void;
@@ -318,9 +395,9 @@ function QueueFields({ order, printers, printersError, printerId, onPrinter, joi
           <input id={ids.minutes} type="number" min={1} step={1} value={minutesInput} onChange={(e) => onMinutes(e.target.value)}
             aria-invalid={minutesInvalid || undefined} />
           <small className={`field__help ${minutesInvalid ? 'is-error' : ''}`}>
-            {minutes !== undefined ? `${formatDuration(minutes, durationUnits())}. ` : ''}
+            {minutes !== undefined ? `${formatDuration(minutes)}. ` : ''}
             {measuredMinutes !== null
-              ? t("From the shop's measurements: {0}.", formatDuration(measuredMinutes, durationUnits()))
+              ? t("From the shop's measurements: {0}.", formatDuration(measuredMinutes))
               : t("Not every item is measured: enter how long the order prints.")}
             {' '}{t("The queue adds a break of 1 h between prints.")}
           </small>

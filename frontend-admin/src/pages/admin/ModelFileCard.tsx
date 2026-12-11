@@ -1,13 +1,14 @@
 import { formatCount, t } from '../../i18n';
-import { useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { loadModelBuffer } from '../../api/client';
 import { LOCALE, MODEL_MAX_UPLOAD_BYTES } from '../../config';
 import type { MeshFile, MeshFormat } from '../../types';
 import { formatDimensions, formatVolume } from '../../utils/sizing';
 import type { MeshAnalysis } from '../../utils/mesh';
-import { selectedPlateIds } from '../../utils/meshPlates';
 
 interface Props {
+  disabled?: boolean;
+  onBusyChange?: (busy: boolean) => void;
   mesh: MeshFile | null;
   currentVolumeCm3: number;
   onLoaded: (file: File, format: MeshFormat, analysis: MeshAnalysis) => void;
@@ -28,6 +29,8 @@ const plateName = (analysis: MeshAnalysis) => analysis.plates.find((p) => p.id =
 
 /** Upload/replace/remove the product's STL or 3MF file; reads it to fill in the model's size and volume. */
 export function ModelFileCard({
+  disabled = false,
+  onBusyChange,
   mesh,
   currentVolumeCm3,
   onLoaded,
@@ -38,6 +41,19 @@ export function ModelFileCard({
 }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const reading = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; onBusyChange?.(false); };
+  }, [onBusyChange]);
+  function setReading(value: boolean) {
+    reading.current = value;
+    if (mounted.current) {
+      setBusy(value);
+      onBusyChange?.(value);
+    }
+  }
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   // Result of the most recent upload or plate change in this session (not stored with the product).
@@ -51,7 +67,7 @@ export function ModelFileCard({
     err instanceof Error && err.name === 'MeshFileError' ? err.message : t("Could not read the model file.");
 
   async function handleFile(file: File | undefined) {
-    if (!file) return;
+    if (!file || disabled || reading.current) return;
     setError(null);
     if (!/\.(stl|3mf)$/i.test(file.name)) {
       setError(t("Please choose an .stl or .3mf file."));
@@ -61,56 +77,57 @@ export function ModelFileCard({
       setError(t("The file is too large (max {0}).", formatBytes(MODEL_MAX_UPLOAD_BYTES)));
       return;
     }
-    setBusy(true);
+    setReading(true);
     try {
       // three.js is only needed here, so keep it out of the admin bundle until a file is picked.
       const { analyzeMesh, detectMeshFormat, parseMeshFile } = await import('../../utils/mesh');
       const data = await file.arrayBuffer();
       const raw = parseMeshFile(data, { fileName: file.name });
-      let result = analyzeMesh(raw);
-      raw.dispose();
+      let result: MeshAnalysis;
+      try { result = analyzeMesh(raw); } finally { raw.dispose(); }
       if (result.plate !== null) {
         const geometry = parseMeshFile(data, { plates: [result.plate] });
-        result = analyzeMesh(geometry);
-        geometry.dispose();
+        try { result = analyzeMesh(geometry); } finally { geometry.dispose(); }
       }
+      if (!mounted.current) return;
       setAnalysis(result);
       setFileData(data);
       setThumbnails(Object.fromEntries(result.plates.flatMap((p) => (p.thumbnail ? [[p.id, p.thumbnail]] : []))));
       onLoaded(file, detectMeshFormat(data), result);
     } catch (err) {
-      setError(readError(err));
+      if (mounted.current) setError(readError(err));
     } finally {
-      setBusy(false);
+      setReading(false);
       if (inputRef.current) inputRef.current.value = '';
     }
   }
 
   async function choosePlate(plate: number) {
-    if (!mesh || busy) return;
-    const current = selectedPlateIds(mesh);
+    if (!mesh || disabled || reading.current) return;
+    const current = mesh.selectedPlates;
     const plates = current.includes(plate) ? current.filter((id) => id !== plate) : [...current, plate];
     if (plates.length === 0) {
       setError(t("Select at least one plate for this product."));
       return;
     }
     setError(null);
-    setBusy(true);
+    setReading(true);
     try {
       const { analyzeMesh, parseMeshFile } = await import('../../utils/mesh');
       // A saved product's file is downloaded once; a fresh upload is still in memory.
       const data = fileData ?? (await loadModelBuffer(mesh.url));
+      if (!mounted.current) return;
       setFileData(data);
       const geometry = parseMeshFile(data, { plates });
-      const result = analyzeMesh(geometry);
-      geometry.dispose();
+      let result: MeshAnalysis;
+      try { result = analyzeMesh(geometry); } finally { geometry.dispose(); }
       setAnalysis(result);
       setThumbnails(Object.fromEntries(result.plates.flatMap((p) => (p.thumbnail ? [[p.id, p.thumbnail]] : []))));
       onPlateChanged(plates, result);
     } catch (err) {
-      setError(readError(err));
+      if (mounted.current) setError(readError(err));
     } finally {
-      setBusy(false);
+      setReading(false);
     }
   }
 
@@ -137,9 +154,10 @@ export function ModelFileCard({
             </span>
           </div>
           <div className="model-file__actions">
-            <button type="button" className="btn btn--small btn--ghost" onClick={() => inputRef.current?.click()}>{t("Replace")}</button>
+            <button disabled={busy || disabled} type="button" className="btn btn--small btn--ghost" onClick={() => inputRef.current?.click()}>{t("Replace")}</button>
             <button
               type="button"
+              disabled={busy || disabled}
               className="btn btn--small btn--ghost btn--danger"
               onClick={() => {
                 setAnalysis(null);
@@ -161,7 +179,8 @@ export function ModelFileCard({
           onDrop={handleDrop}
           onClick={() => inputRef.current?.click()}
           role="button"
-          tabIndex={0}
+          aria-disabled={busy || disabled}
+          tabIndex={busy || disabled ? -1 : 0}
           onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && inputRef.current?.click()}
         >
           {busy ? (
@@ -176,6 +195,7 @@ export function ModelFileCard({
       <input
         ref={inputRef}
         type="file"
+        disabled={busy || disabled}
         accept=".stl,.3mf,model/stl,application/sla,model/3mf,application/vnd.ms-package.3dmanufacturing-3dmodel+xml"
         hidden
         onChange={(e) => void handleFile(e.target.files?.[0])}
@@ -191,10 +211,10 @@ export function ModelFileCard({
               <button
                 key={plate.id}
                 type="button"
-                aria-pressed={selectedPlateIds(mesh).includes(plate.id)}
-                className={`plate-option ${selectedPlateIds(mesh).includes(plate.id) ? 'is-selected' : ''}`}
+                aria-pressed={mesh.selectedPlates.includes(plate.id)}
+                className={`plate-option ${mesh.selectedPlates.includes(plate.id) ? 'is-selected' : ''}`}
                 onClick={() => void choosePlate(plate.id)}
-                disabled={busy}
+                disabled={busy || disabled}
               >
                 {thumbnails[plate.id] ? (
                   <img src={thumbnails[plate.id]} alt="" />
@@ -234,7 +254,7 @@ export function ModelFileCard({
 
       {analysis && (
         <div className="banner banner--info model-analysis">
-          <p>{t("Model dimensions set from")} {mesh && selectedPlateIds(mesh).length > 1 ? t("the selected plate set (maximum per axis)") : analysis.plate !== null ? t("plate “{0}”", plateName(analysis)) : t("the file")}:{' '}
+          <p>{t("Model dimensions set from")} {mesh && mesh.selectedPlates.length > 1 ? t("the selected plate set (maximum per axis)") : analysis.plate !== null ? t("plate “{0}”", plateName(analysis)) : t("the file")}:{' '}
             <strong>{formatDimensions(analysis)}</strong>.
           </p>
           {analysis.volumeCm3 > 0 ? (

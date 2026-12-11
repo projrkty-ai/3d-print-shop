@@ -3,8 +3,7 @@ import { createSeedProducts } from '../data/seedProducts';
 import type { Customization, PlateSlicing, PrintVariant, Product } from '../types';
 import { defaultCustomization, normalizeCustomization } from './customization';
 import { summarizeConfiguration } from './orderLines';
-import { calculatePrice, catalogPricing, sizePrice, startingPrice } from './pricing';
-import { DEFAULT_PRICING } from './projectPricing';
+import { DEFAULT_PRICING, calculatePrice, catalogPricing, sizePrice, startingPrice } from './pricing';
 import {
   chosenVariant, interpolatePrice, measurementsPrice, publicSlicing, slicingErrors, usesVariantPricing, variantPriceAt, variantPriceKey,
   variantPrices, variantScalePrices,

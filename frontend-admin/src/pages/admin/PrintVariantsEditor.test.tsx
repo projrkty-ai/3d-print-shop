@@ -32,6 +32,8 @@ function starSet(): Product {
   const product = createSeedProducts().find((p) => p.id === 'star-vase-set')!;
   return {
     ...product,
+    scaling: undefined,
+    slicing: undefined,
     catalogPricing: {
       ratesPerCm3: { PLA: 0.2145, PETG: 0.2184, ABS: 0.2158, ASA: 0.2236, TPU: 0.234, resin: 0.312 }, handlingFee: 5, updatedAt: null,
       hourlyRate: 2, filamentPricePerKg: { PLA: 25, PETG: 28, ABS: 26, ASA: 32, TPU: 40, resin: 60 },

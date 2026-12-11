@@ -1,17 +1,21 @@
 # PrintForge administration
 
-Independent React/TypeScript/Vite application for products and orders. No customer cart,
-checkout, customer draft storage, shared package or cross-application imports are used.
-This project owns its copies of types, 3D helpers, validation and pricing display.
+React/TypeScript/Vite application for products and orders. No customer cart, checkout
+or customer draft storage is included. Common domain and browser code lives in
+`../shared/`, which must be present when building or testing; localization and
+application-specific rules remain local.
 
 ```bash
-npm ci
+npm ci --workspaces=false
 cp .env.example .env
 npm run dev
 ```
 
+`--workspaces=false` installs from this directory's own lockfile; the root workspace has none.
 Requires Node 22+. Development runs on port **5174**, redirecting `/` to `/admin`.
 Sign in using the backend's admin key; it is held in sessionStorage for this browser tab.
+If browser storage is blocked, the key remains in memory until reload. Signing out
+clears loaded products; late responses from the previous session are ignored.
 `npm test` runs local tests. `npm run build` produces `dist/`; `npm run preview` uses 4174.
 
 ## Configuration and deployment
@@ -41,8 +45,8 @@ in this app's `src/i18n/`. English message keys are the English dictionary; `pl.
 contains the matching Polish translations. Translate static strings at their source
 (including validation, rich-editor controls, previews and accessibility labels), never
 by scanning or rewriting rendered DOM or stored rich HTML. Vite also emits the selected
-document language and page title. No localization dependency or shared application code
-is required.
+document language and page title. Shared browser code uses this application's translation
+helper through the `@app` alias.
 
 Dates, dimensions, volumes, counts and prices use `en-US` or `pl-PL`; the existing
 **USD currency is unchanged**. Number-input values, JSON field names, status/shape IDs,
@@ -60,10 +64,20 @@ unchanged save payloads/HTML. Run `npm test` and `npm run build` after adding tr
 ## Products and previews
 
 Product list: search, real model thumbnails, publish toggle, duplication and deletion.
-Editor: metadata/photo, scaling, sliced print variants, filament options, engraving limits/fonts/text colors and picture-texture fee. STL/3MF
+Product mutations are serialized across rows so overlapping actions cannot unlock
+an unfinished mutation. Order processing fields are locked during an update.
+Negative filament price adjustments remain supported as discounts, but every
+attainable configuration total must remain nonnegative, including combinations
+of distinct discounted filaments across parts/plates and colored engraving.
+Editor: metadata/photo, scaling, sliced print variants, filament options, engraving
+limits/fonts/text colors, picture texture and 3D lettering. STL/3MF
 uploads populate model measurements. Selected Bambu/Orca plates are sold as one set,
 with separate appearances and one customer scale. Switching selected plates preserves
 their layout; replacing the model clears old plate layouts.
+
+3MF archives have a 256 MiB combined declared uncompressed-size budget across all
+entries. Oversized archives are rejected before unpacking, independently of the
+compressed model-file limit.
 
 Products with sliced print variants (below) are priced from them. Others use Pricing's hourly
 and material rates with an estimate: weight is model volume × 1.3 g/cm³ × 30%; print time is
@@ -95,13 +109,59 @@ smallest and largest scale too (see below); a warning appears until they are.
 product, it opens that product's edit URL so later saves update it instead of creating
 duplicates. **Save and exit** saves and returns to the product list. Both actions validate
 first and stay in the editor on failure. Editing is locked while saving; already-uploaded
-model files are reused when retrying metadata or saving again.
+model files are reused when retrying metadata or saving again. Saving is also blocked
+while a product photo is being processed, a texture is uploading, print variants are being
+sliced or a model/plate analysis is running.
+
+### Unsaved recovery and conflicting edits (I07/I08)
+
+The editor warns before closing/reloading a dirty tab or navigating away. Confirming
+navigation discards that product's recovery copy; **Discard unsaved changes** explicitly
+resets the editor. Opt into **Keep a recovery draft in this browser tab** to persist text,
+scaling, print variants, shop textures, 3D lettering and structured metadata in sessionStorage. Recovery is versioned, product-specific,
+expires after seven days, and retains the editor's base revision. It is separate from
+publishing: reopening offers **Restore recovery draft**, never an automatic save.
+Pending STL/3MF object URLs/files cannot survive reload: recovered drafts name the missing
+file and require reselection or deliberate removal before saving; print variants of that file
+are dropped and sliced again. Restored drafts show prices at the shop's current rates. Storage/quota/corruption
+errors leave in-memory edits intact. Successful save, explicit discard and sign-out clear
+recovery drafts; disabling recovery also removes the stored copy.
+
+Updates carry the editor's base revision (legacy products default to 1). A 409 retains the
+local draft, retrieves the latest server product and displays base/local/server field
+differences, including descriptions, models and metadata. **Reload server version** discards
+local edits only after confirmation. **Reapply local draft** deliberately adopts the displayed
+server revision while retaining the entire local draft; it does not merge or publish anything.
+Save explicitly afterward. Another intervening edit can still conflict and requires a fresh
+decision; ordinary context refreshes never silently advance the draft's base revision.
+
+### Reviewed product metadata (I05/N02/N06/N09/N10)
+
+The editor supports measured product/per-plate engraving regions and minimum lettering
+size with evidence and optional blocking; server-owned, versioned organizer templates with
+bounded compartments/wall thickness (no uploaded mesh); reviewed material evidence, limits,
+temperature, outdoor use and finishes; separately priced component families, interface
+versions, compatible roles and validated scale ranges; and designer/source/license/version,
+public attribution and commercial-authorization review. Optional records are enabled
+deliberately and existing products remain compatible when absent. Removing a record is an
+unsaved change until Save. Replacing the model or editing rights fields resets the review
+attestation, requiring deliberate review of the updated record. Backend validation is
+authoritative: preview/fit/material guidance
+is not a physical safety guarantee, and rights review is an administrator attestation.
+For organizer templates the base-volume field is read-only and derived at the minimum
+compartment count; example pricing uses that derived volume. Templates cannot have print variants. The backend recalculates it
+authoritatively instead of trusting a stale slicer volume.
+
+Focused validation: `npm test -- src/pages/admin/ProductEditorPage.test.tsx
+src/utils/productRecovery.test.ts src/api/productRevision.test.ts
+src/store/ProductsContext.test.tsx`.
 
 The description has a WYSIWYG editor with headings, emphasis, lists, quotes and links.
 Add images by HTTP(S) link or select multiple PNG/JPEG/WebP/GIF files (maximum 10 MB
 per image). Every selected image is uploaded sequentially and retained; selecting an
 existing media node does not replace it when adding another. Batch failures identify
-the affected filenames, keep successful images and continue with the remaining files.
+the affected filenames, keep successful images and continue with the remaining files,
+including when another selected file fails local type/size validation.
 Videos are links only: YouTube, Vimeo and direct MP4/WebM. Choose **Description and
 carousel** to insert at the current editing position and also include it in the top
 carousel, or **Carousel only** to leave the body unchanged. Alternative text labels
@@ -182,7 +242,7 @@ the suggested text customers start from. Customers can change the text and scale
 between 50% and 200%; there is no extra charge. The lettering prints in the model's color
 and uses the bundled 3D font (a DejaVu Sans subset with Latin letters including European
 accents; regenerate with `node scripts/generate-3d-font.mjs`, license in
-`src/fonts/lettering-font-license.txt`). The live preview, order thumbnails and the order
+`../shared/frontend/fonts/lettering-font-license.txt`). The live preview, order thumbnails and the order
 viewer all draw it; orders snapshot the placement with the rest of the layout.
 
 Text placement is inside **Engraving**; texture placement/size is inside **Picture
@@ -211,8 +271,11 @@ appearance and shared scale controls without customer cart or order submission.
 
 ## Pricing and print options
 
-**Pricing** (`/admin/pricing`) contains the rates that price measurements (orders that need a
-quote, Print on Demand products) and the print options for customers' own models. Each section loads and saves independently. The old
+**Pricing** (`/admin/pricing`) contains the shop-wide rates (printer hourly rate, handling fee per
+order and price per kilogram for PLA, PETG, ABS, ASA, TPU and resin) and the print options for
+customers' own models. Catalog and Print on Demand prices and the measurements of orders follow the
+rates at once; placed orders keep their prices, and a customer whose reviewed cart was priced with
+earlier rates has to review the new prices before ordering. Each section loads and saves independently. The old
 `/admin/print-options` address redirects to Pricing.
 
 **Print options** edits what customers choose from for prints of
@@ -248,7 +311,7 @@ list filtered by source (uploads, projects), and their order pages redirect to
 
 **Order page** (`/admin/orders/:id`): the number with the status and source, then on the left
 **Models**, **Files for printing** (external project and Print on Demand orders), **Measurements
-and price**, **Order processing** and the **Log book**, and on the right the **Price** card (fixed or
+and price**, **Order processing**, the **Log book** and, below, the **Production workflow**, and on the right the **Price** card (fixed or
 quoted price, handling fee, customer's estimate, price from the measurements) and the customer with
 the shipping address and their note. **Delete order** removes the order and its log book (and the
 customer's files).
@@ -257,7 +320,7 @@ customer's files).
 
 - **Catalog**: per item a rendered picture of the ordered print (the real model in the ordered
   colors, with engraving and texture; plates side by side), per-plate filament/text/texture
-  choices and placement snapshots and the price breakdown. Every textured surface shows its image:
+  and 3D lettering choices and placement snapshots and the price breakdown. Every textured surface shows its image:
   either the shop texture snapshotted at checkout (name plus **Open original**, the
   full-resolution upload, even if the texture was later renamed or removed from the product) or the
   customer's own picture with **Download** (named after the order, item and plate). Click the
@@ -325,7 +388,12 @@ every item is measured, the price from the measurements (handling included) appe
 without a file to slice (a product without a 3D model or print file) are entered by hand.
 
 **Order processing** sets the status — Received, Quoted, Accepted, Paid, In queue, Printing, Done,
-Shipped, Delivered, Rejected, Cancelled — and the internal note. Orders that need a quote also have the
+Shipped, Delivered, Rejected, Cancelled — the shipment tracking URL and the internal note. The
+status list offers the regular next steps; **Explicit status correction** offers every status and
+then requires a **reason**. The reason is kept in the internal transition history; the message for
+the customer (below) is a separate field. Every status change asks for confirmation, and every save
+carries the order's revision: if somebody else changed the order meanwhile, nothing is saved and
+**Load the latest order** shows the current one. Orders that need a quote also have the
 **Price** field (empty = not quoted) with **Use the measured price** and **Use the customer's
 estimate**; an order can only be marked Quoted with a price, and the quote email states it.
 Fixed-price orders show their price as placed, locked: measuring them is optional (e.g. to plan
@@ -360,6 +428,12 @@ several files), e.g. the customer's replies: sender, recipients, date, subject, 
 attachment names are shown, **Download .eml** saves the original, an email already in the log is
 refused, and senders other than the customer's address are flagged.
 
+**Production workflow** (every source): personalization proofs, which can be required before the
+order is queued or printed and are approved by the customer on the tracking page; per-unit
+inspections, which gate shipping; defects with linked remake jobs; the transition history; and, for
+catalog orders, the pinned manufacturing package (JSON) with the shop textures, lettering and print
+variants.
+
 **Print on Demand product** (external project orders, below the log book): once every model is
 measured, create a product from the order with a title, description (prefilled from the project)
 and whether to publish it now. It keeps the measured print time and filament of one set; its price
@@ -370,6 +444,10 @@ Each editor lists its variables (`price`: the order's price or that it will be q
 one line per item; `printStart`, `printDuration`, `printEnd`: the print times of a queued order) — click one to insert it at the cursor; required ones are highlighted and must
 stay in the template — and reports unknown or missing variables before saving. **Restore
 default** brings back the shipped text; **Save changes** stores all templates.
+
+**Reports**, **Reviews** and **Media** have their own tabs: order reports with CSV export (orders
+without a price yet are counted separately and are not part of the amounts), review moderation, and
+the uploaded images with whether a product refers to them (a report only: nothing is deleted there).
 
 The backend validates permissions and recalculates prices independently; frontend state is never
 authoritative. 3MF rendering supports standard colors and Bambu/Orca palettes, extruder
@@ -396,11 +474,6 @@ price comes from the variants customers choose at their chosen size (the measure
 notes it is not used then); the sidebar shows one set with the default variants at the original
 size.
 
-`/admin/pricing` holds the shop-wide rates: printer hourly rate, handling fee per order and price
-per kilogram for PLA, PETG, ABS, ASA, TPU and resin. Catalog and Print on Demand prices and the
-measurements of orders use them; placed orders keep their price, and a quote changes only when the
-admin sets another.
-
 ## Slicer test
 
 The **Slicer test** tab (`/admin/slicer`) slices a model **in the browser** and shows the
@@ -426,8 +499,8 @@ The engine, the bundled printer presets (`profiles.json`) and the calibration in
 [slicer estimator](../slicer/README.md) (accuracy, calibration and limitations are documented
 there). Refresh it with `npm run sync-frontend` in `../slicer`, then run `npm test` and
 `npm run build` here. The copy is owned by this application; nothing is imported from the
-slicer package at runtime. `src/slicer/` also contains the worker (`slicer.worker.ts`),
-its typed client (`client.ts`) and the form helpers; tests slice generated STL/3MF cubes
+slicer package at runtime. The worker, its typed client and the slicing of models live in
+`../shared/frontend/slicer/`, used by both frontends; `src/slicer/` re-exports them; tests slice generated STL/3MF cubes
 with the real engine and exercise the page with a fake worker.
 
 ## Printers

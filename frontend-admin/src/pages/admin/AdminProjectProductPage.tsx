@@ -3,7 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, ApiError } from '../../api/client';
 import { LoadState } from '../../components/LoadState';
-import type { MeshFormat, PlateSlicing, PricingSettings, ProjectProduct } from '../../types';
+import type { MeshFormat, PlateSlicing, PricingSettings, AdminProjectProduct } from '../../types';
 import type { MeshAnalysis } from '../../utils/mesh';
 import { usesVariantPricing } from '../../utils/printVariants';
 import { defaultSetPrice, projectAsProduct, projectPrintErrors, type ProjectPrintSetup } from '../../utils/projectPrint';
@@ -35,7 +35,7 @@ export function AdminProjectProductPage() {
 }
 
 /** Title, description, publication and the measurements are editable; the price always follows the current rates. */
-function ProjectProductEditor({ product, pricing, onSaved }: { product: ProjectProduct; pricing: PricingSettings; onSaved: (product: ProjectProduct) => void }) {
+function ProjectProductEditor({ product, pricing, onSaved }: { product: AdminProjectProduct; pricing: PricingSettings; onSaved: (product: AdminProjectProduct) => void }) {
   const navigate = useNavigate();
   const [title, setTitle] = useState(product.title);
   const [description, setDescription] = useState(product.description);
@@ -143,7 +143,7 @@ function ProjectProductEditor({ product, pricing, onSaved }: { product: ProjectP
 }
 
 /** Saved setup as the editor compares it, to know whether anything changed. */
-const setupOf = (product: ProjectProduct): ProjectPrintSetup => ({
+const setupOf = (product: AdminProjectProduct): ProjectPrintSetup => ({
   mesh: product.mesh ?? null, model: product.model, slicing: product.slicing, scaling: product.scaling,
 });
 
@@ -152,11 +152,16 @@ const setupOf = (product: ProjectProduct): ProjectPrintSetup => ({
  * catalog products. Customers then choose a variant per plate and a size; without variants the
  * measurements below price the product.
  */
-function PrintSetup({ product, pricing, onSaved }: { product: ProjectProduct; pricing: PricingSettings; onSaved: (product: ProjectProduct) => void }) {
+function PrintSetup({ product, pricing, onSaved }: { product: AdminProjectProduct; pricing: PricingSettings; onSaved: (product: AdminProjectProduct) => void }) {
   const [setup, setSetup] = useState<ProjectPrintSetup>(() => structuredClone(setupOf(product)));
   // A newly picked file is uploaded when the setup is saved, so cancelling leaves nothing behind.
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
+  const [modelBusy, setModelBusy] = useState(false);
+  const [slicingBusy, setSlicingBusy] = useState(false);
+  const editingBusy = busy || modelBusy || slicingBusy;
+  // The file card and the slicer keep the file they last read; discarding the changes starts them afresh.
+  const [session, setSession] = useState(0);
   const [problems, setProblems] = useState<string[]>([]);
   const [message, setMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const priced = projectAsProduct(product, setup, pricing);
@@ -184,9 +189,8 @@ function PrintSetup({ product, pricing, onSaved }: { product: ProjectProduct; pr
       mesh: {
         url: URL.createObjectURL(file), format, fileName: file.name, sizeBytes: file.size, triangleCount: analysis.triangleCount,
         parts: analysis.parts.map(({ key, name, color }) => ({ key, name, fileColor: color })),
-        plates: analysis.plates.map(({ thumbnail: _thumbnail, ...plate }) => plate),
-        plate: analysis.plate,
-        ...(analysis.plate !== null && { selectedPlates: [analysis.plate] }),
+        plates: analysis.plates.map(({ thumbnail: _thumbnail, ...plate }) => ({ ...plate, parts: plate.parts ?? [] })),
+        selectedPlates: analysis.plate === null ? [] : [analysis.plate],
       },
       model,
       slicing: undefined,
@@ -201,8 +205,8 @@ function PrintSetup({ product, pricing, onSaved }: { product: ProjectProduct; pr
       return {
         ...current,
         mesh: {
-          ...current.mesh, plate: plates[0], selectedPlates: plates, triangleCount: analysis.triangleCount,
-          plates: analysis.plates.map(({ thumbnail: _thumbnail, ...plate }) => plate),
+          ...current.mesh, selectedPlates: plates, triangleCount: analysis.triangleCount,
+          plates: analysis.plates.map(({ thumbnail: _thumbnail, ...plate }) => ({ ...plate, parts: plate.parts ?? [] })),
           parts: analysis.parts.map(({ key, name, color }) => ({ key, name: current.mesh?.parts.find((part) => part.key === key)?.name ?? name, fileColor: color })),
         },
         model,
@@ -252,6 +256,9 @@ function PrintSetup({ product, pricing, onSaved }: { product: ProjectProduct; pr
   return (
     <div className="project-print-setup">
       <ModelFileCard
+        key={`model-${session}`}
+        disabled={busy || slicingBusy}
+        onBusyChange={setModelBusy}
         mesh={setup.mesh ?? null}
         currentVolumeCm3={setup.model?.volumeCm3 ?? 0}
         onLoaded={loaded}
@@ -267,7 +274,7 @@ function PrintSetup({ product, pricing, onSaved }: { product: ProjectProduct; pr
       />
       <ScalingEditor product={priced} onScalingChange={(scaling) => change((current) => ({ ...current, scaling }))}
         examplePrice={(scale) => defaultSetPrice(priced, pricing, scale)} />
-      <PrintVariantsEditor product={priced} onChange={updateSlicing} disabled={busy} />
+      <PrintVariantsEditor key={`variants-${session}`} product={priced} onChange={updateSlicing} onBusyChange={setSlicingBusy} disabled={busy || modelBusy} />
       {problems.length > 0 && (
         <div className="banner banner--error" role="alert">
           <strong>{t("Please fix the following:")}</strong>
@@ -276,14 +283,15 @@ function PrintSetup({ product, pricing, onSaved }: { product: ProjectProduct; pr
       )}
       {message && <p className={`banner banner--${message.kind}`} role={message.kind === 'error' ? 'alert' : 'status'}>{message.text}</p>}
       <div className="project-print-setup__actions">
-        <button type="button" className="btn btn--primary" disabled={!dirty || busy} onClick={() => void save()}>
+        <button type="button" className="btn btn--primary" disabled={!dirty || editingBusy} onClick={() => void save()}>
           {busy ? t("Saving…") : t("Save print setup")}
         </button>
-        {dirty && !busy && (
+        {dirty && !editingBusy && (
           <button type="button" className="btn btn--ghost" onClick={() => {
             setPendingFile(null);
             setSetup(structuredClone(setupOf(product)));
             setProblems([]);
+            setSession((current) => current + 1);
           }}>{t("Discard changes")}</button>
         )}
       </div>

@@ -6,7 +6,8 @@ import { calculatePrice, catalogMaterial, pricePerCm3, sizePrice, startingPrice 
 
 // Spiral Vase: 110 × 110 × 200 mm, 95 cm³, $32 at original size, $5 fixed fee
 // → the remaining $27 is spread over 95 cm³ = $0.284/cm³.
-const vase = (): Product => createSeedProducts().find((p) => p.id === 'spiral-vase')!;
+// Without the shop's scaling limits, so only the printer limits sizes.
+const vase = (): Product => ({ ...createSeedProducts().find((p) => p.id === 'spiral-vase')!, scaling: undefined });
 const dims = (widthMm: number, depthMm: number, heightMm: number): Dimensions => ({ widthMm, depthMm, heightMm });
 
 describe('sizePrice', () => {
@@ -78,6 +79,7 @@ describe('calculatePrice', () => {
       engravingFont: 'Georgia',
       engravingColorId: null,
       textureDataUrl: 'data:image/jpeg;base64,xyz',
+      plates: {},
     };
     const { lines, unitPrice } = calculatePrice(product, c);
     expect(unitPrice).toBe(32 + 3 + 5 + 7);
@@ -111,6 +113,31 @@ describe('startingPrice', () => {
     product.colors[0] = { ...product.colors[0], priceDelta: -2 };
     expect(startingPrice(product)).toBe(3);
   });
+
+  it('matches the lowest attainable price with distinct filament discounts and optional engraving', () => {
+    const product = createSeedProducts()[1];
+    product.model = { widthMm: 10, depthMm: 10, heightMm: 10, volumeCm3: 1 };
+    product.basePrice = product.fixedFee = 10;
+    product.colors = product.colors.slice(0, 3).map((color, index) => ({ ...color, priceDelta: -(index + 2) }));
+    product.mesh!.parts = product.mesh!.parts.slice(0, 2);
+    product.engraving.price = 1;
+    product.engraving.colorPrice = 0;
+    const customization = { ...defaultCustomization(product), dimensions: dims(5, 5, 5) };
+    const choices = [null, ...product.colors.map((color) => color.id)];
+    const prices: number[] = [];
+    for (const first of choices) for (const second of choices) for (const engraving of choices) {
+      prices.push(calculatePrice(product, {
+        ...customization,
+        partColors: Object.fromEntries([
+          [product.mesh!.parts[0].key, first], [product.mesh!.parts[1].key, second],
+        ].filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
+        engravingText: engraving ? 'A' : '',
+        engravingColorId: engraving,
+      }).unitPrice);
+    }
+    expect(Math.min(...prices)).toBe(2);
+    expect(startingPrice(product)).toBe(Math.min(...prices));
+  });
 });
 
 describe('multi-color models', () => {
@@ -128,7 +155,7 @@ describe('multi-color models', () => {
         { key: 'rim', name: 'Rim', fileColor: '#c9a227' },
       ],
       plates: [],
-      plate: null,
+      selectedPlates: [],
     },
   });
   const original = dims(110, 110, 200);
@@ -175,13 +202,15 @@ describe('multi-color models', () => {
 describe('normalizeCustomization', () => {
   it('falls back to valid choices when options were removed', () => {
     const product = vase();
-    const c = {
+    // A draft saved by an older version: fields the current shape requires are missing.
+    const legacy: Partial<Customization> = {
       dimensions: undefined,
       colorId: 'deleted',
       engravingText: 'Hi',
       engravingFont: 'Comic Sans',
       textureDataUrl: null,
-    } as unknown as Customization;
+    };
+    const c = legacy as Customization;
     expect(normalizeCustomization(product, c)).toMatchObject({
       dimensions: dims(110, 110, 200),
       colorId: 'white',
@@ -237,7 +266,7 @@ describe('engraving text color', () => {
       triangleCount: 1,
       parts: [{ key: 'base', name: 'Base', fileColor: '#000000' }],
       plates: [],
-      plate: null,
+      selectedPlates: [],
     };
     expect(calculatePrice(product, c).lines).toContainEqual({ label: 'Color: Silk Gold', amount: 3, note: 'Base, Engraving' });
   });

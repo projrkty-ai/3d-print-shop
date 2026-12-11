@@ -3,10 +3,11 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
+import { placedOrder } from '../testing';
 import type { Order, ReadyProduct } from '../types';
 
 /** The order the server confirms for sets of a product: priced unless a material changed. */
-const confirmed = (customer: Order['customer'], project: ReadyProduct['project'], total: number | null): Order => ({
+const confirmed = (customer: Order['customer'], project: ReadyProduct['project'], total: number | null) => placedOrder({
   id: 'po', number: 'PJ-261107-ABCD', status: 'received', source: 'printOnDemand', customer, customerNote: '', currency: 'USD', items: [],
   project: { ...project, verified: true, sameSettingsForAll: false },
   price: { mode: total === null ? 'quote' : 'fixed', handlingFee: 4.5, estimated: null, reviewed: total, total },
@@ -26,6 +27,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   localStorage.clear();
+  sessionStorage.clear();
   history.replaceState(null, '', '/');
   vi.unstubAllGlobals();
 });
@@ -43,7 +45,7 @@ const product = (id: string, patch: Partial<ReadyProduct> = {}): ReadyProduct =>
     { file: { id: '10', name: 'saucer.stl', sizeBytes: null, thumbnailUrl: null }, settings: { quantity: 2, scalePercent: 120, filaments: [{ material: 'TPU', color: '' }, { material: 'PLA', color: 'White' }] } },
   ],
   price: { total: 17.6, handlingFee: 4.5, setPrice: 13.1, currency: 'USD' },
-  createdAt: '', updatedAt: '',
+  published: true, createdAt: '', updatedAt: '',
   ...patch,
 });
 
@@ -152,7 +154,7 @@ describe('Print on Demand projects', () => {
     const [url, init] = fetch.mock.calls.find(([called]) => called.endsWith('/orders'))!;
     expect(url).toBe('/api/orders');
     expect(JSON.parse(String(init!.body))).toEqual({
-      source: 'printOnDemand', productId: 'a',
+      source: 'printOnDemand', productId: 'a', checkoutKey: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
       customer: { name: 'Anna Nowak', email: 'anna@example.com', address: { line1: 'Długa 1', city: 'Kraków', postalCode: '30-001', country: 'Poland' } },
       sets: 3, customerNote: 'Gift wrap',
       items: [
@@ -163,9 +165,12 @@ describe('Print on Demand projects', () => {
     expect(dialog()).toBeNull();
     expect(panel().querySelector('[role="status"]')?.textContent).toContain('Order PJ-261107-ABCD received.');
     expect(panel().textContent).toContain('We will print it for $43.80');
+    expect(container.textContent!.split('T'.repeat(43))).toHaveLength(2);
 
     await act(async () => cards()[1].click());
     expect(panel().textContent).not.toContain('received');
+    // The code stays on the page until the customer has saved it.
+    expect(container.querySelector('.main > .banner--success')?.textContent).toContain('T'.repeat(43));
     expect(panel().querySelector('.project-order__title')?.textContent).toBe('Hook');
   });
 

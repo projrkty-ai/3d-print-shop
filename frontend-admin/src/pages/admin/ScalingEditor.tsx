@@ -35,6 +35,8 @@ export function fitScaling(scaling: ProductScaling | undefined, model: ModelSpec
   };
 }
 
+const formatExample = (price: number | null) => (price !== null && Number.isFinite(price) ? formatPrice(price) : '—');
+
 const percentValue = (scale: number) => (Number.isFinite(scale) ? Math.round(scale * 10000) / 100 : Number.NaN);
 
 interface Props {
@@ -91,8 +93,10 @@ export function ScalingEditor({ product, onScalingChange, onModelChange, example
                 <NumberInput min={PRINT_MIN_MM} max={PRINT_MAX_MM} step={0.1} value={model[axis]} onChange={(value) => onModelChange?.({ [axis]: value })} />
               </Field>
             ))}
-            <Field label={t("Volume (cm³)")}>
-              <NumberInput min={0.1} step={0.1} value={model.volumeCm3} onChange={(volumeCm3) => onModelChange?.({ volumeCm3 })} />
+            <Field label={t("Volume (cm³)")} hint={product.template
+              ? t("Derived from the organizer template at its minimum compartment count. The server recalculates this volume.")
+              : undefined}>
+              <NumberInput min={0.1} step={0.1} value={model.volumeCm3} readOnly={!!product.template} onChange={(volumeCm3) => onModelChange?.({ volumeCm3 })} />
             </Field>
           </div>
         </>
@@ -149,10 +153,7 @@ export function ScalingEditor({ product, onScalingChange, onModelChange, example
                   <tr key={label}>
                     <td>{label} <span className="muted">({formatScale(scale)})</span></td>
                     <td>{formatDimensions(dims)}</td>
-                    <td>{(() => {
-                      const price = priceAt(scale);
-                      return price === null || !Number.isFinite(price) ? '—' : formatPrice(price);
-                    })()}</td>
+                    <td>{formatExample(priceAt(scale))}</td>
                   </tr>
                 );
               })}

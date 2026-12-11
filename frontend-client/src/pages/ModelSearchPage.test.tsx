@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
+import { placedOrder } from '../testing';
 import type { ModelSearchResponse, ModelSearchResult, Order, ProjectDetails } from '../types';
 
 let container: HTMLDivElement;
@@ -18,6 +19,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   localStorage.clear();
+  sessionStorage.clear();
   history.replaceState(null, '', '/');
   vi.unstubAllGlobals();
 });
@@ -78,11 +80,11 @@ function stubApi(
     if (parsed.pathname === '/api/model-search') return search(parsed, init);
     if (parsed.pathname === '/api/orders') {
       const body = JSON.parse(String(init?.body)) as { customer: Order['customer']; project: Omit<NonNullable<Order['project']>, 'description' | 'license' | 'verified'>; sameSettingsForAll: boolean };
-      return Response.json({
+      return Response.json(placedOrder({
         id: 'po-1', number: 'PJ-261106-K7QX', status: 'received', source: 'project', customer: body.customer, customerNote: '', currency: 'USD', items: [],
         project: { ...body.project, description: '', license: null, verified: true }, price: { mode: 'quote', handlingFee: 5, estimated: null, reviewed: null, total: null },
         createdAt: '', updatedAt: '',
-      } satisfies Order, { status: 201 });
+      }), { status: 201 });
     }
     return Response.json([]);
   });
@@ -335,7 +337,7 @@ describe('model search', () => {
     const body = JSON.parse(String((calls(fetch, '/api/orders')[0][1] as RequestInit).body));
     const settings = { quantity: 2, scalePercent: 150, filaments: [{ material: 'PETG', color: 'Black' }, { material: 'TPU', color: 'Red' }] };
     expect(body).toEqual({
-      source: 'project',
+      source: 'project', checkoutKey: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
       customer: { name: 'Anna Nowak', email: 'anna@example.com', address: { line1: 'Długa 1', city: 'Kraków', postalCode: '30-001', country: 'Poland' } },
       project: {
         source: 'printables', id: '12345', title: 'Hook set (verified)', url: 'https://www.printables.com/model/12345-hook-set',
@@ -348,6 +350,39 @@ describe('model search', () => {
     expect(dialog()).toBeNull();
     expect(panel().querySelector('[role="status"]')?.textContent).toContain('Order PJ-261106-K7QX received.');
     expect(orderButton().textContent).toBe('Order this project again…');
+  });
+
+  it('retries a lost confirmation of one project with its own checkout key and shows the tracking code', async () => {
+    const fetch = await openResults();
+    const respond = fetch.getMockImplementation()!;
+    let lost = true;
+    fetch.mockImplementation(async (url, init) => {
+      if (url === '/api/orders' && lost) {
+        lost = false;
+        throw new TypeError('Failed to fetch');
+      }
+      return respond(url, init);
+    });
+    const send = () => act(async () => dialog()!.querySelector('form')!.requestSubmit());
+    const keys = () => calls(fetch, '/api/orders').map(([, init]) => JSON.parse(String(init!.body)).checkoutKey as string);
+    await act(async () => cards()[1].click());
+    await act(async () => orderButton().click());
+    await act(async () => fillCustomer());
+    await send();
+    expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain("it won't be ordered twice");
+
+    // Another project meanwhile is another order, not a retry of the first.
+    await act(async () => button('Cancel').click());
+    await act(async () => cards()[0].click());
+    await act(async () => orderButton().click());
+    await send();
+    expect(panel().textContent).toContain('T'.repeat(43));
+    await act(async () => cards()[1].click());
+    await act(async () => orderButton().click());
+    await send();
+    expect(keys()).toHaveLength(3);
+    expect(keys()[2]).toBe(keys()[0]);
+    expect(keys()[1]).not.toBe(keys()[0]);
   });
 
   it('replaces the confirmation with the newly clicked project after an order was sent', async () => {

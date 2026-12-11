@@ -1,7 +1,7 @@
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from './app';
-import type { Order, OrderInput, PrintOnDemandModel, ProjectModel } from './domain/types';
+import type { Order, OrderInput, PlacedOrder, PrintOnDemandModel, ProjectModel } from './domain/types';
 import {
   FileNotListedError, FileTooLargeError, SourceUnavailableError, UpstreamError, type ModelSearch, type ProjectDetails,
 } from './modelSearch';
@@ -33,7 +33,7 @@ const details: ProjectDetails = {
 
 beforeAll(async () => {
   ({ storage: db, stop } = await openTestStorage('project-orders'));
-  app = createApp({ db, adminToken: TOKEN, modelSearch: { search: vi.fn(), projectFromUrl: () => null, project, downloadFile } });
+  app = createApp({ db, adminToken: TOKEN, modelSearch: { search: vi.fn(), popular: vi.fn(), projectFromUrl: () => null, project, downloadFile } });
 }, 120_000);
 afterAll(async () => {
   await stop?.();
@@ -95,7 +95,8 @@ describe('project orders', () => {
       price: { mode: 'quote', handlingFee: 5, estimated: null, reviewed: null, total: null },
     });
     expect(project).toHaveBeenCalledWith({ source: 'printables', id: '12345' });
-    expect(await db.orders.get(response.body.id)).toEqual(response.body);
+    const { trackingToken: _token, ...stored } = response.body;
+    expect(await db.orders.get(response.body.id)).toEqual(stored);
     // Like every order, its log book starts with the status it was placed with.
     expect(await db.logBook.list(response.body.id)).toEqual([expect.objectContaining({ type: 'status', from: null, to: 'received' })]);
   });
@@ -491,7 +492,8 @@ describe('downloading project files', () => {
     expect(downloadFile).toHaveBeenCalledWith({ source: 'printables', id: '12345' }, '9');
     expect(file.body.toString()).toMatch(/^solid planter\.stl/);
     // Nothing is stored: the order is unchanged and the next download asks the site again.
-    expect(await db.orders.get(order.id)).toEqual(order);
+    const { trackingToken: _token, ...placed } = order as PlacedOrder;
+    expect(await db.orders.get(order.id)).toEqual(placed);
     await download(order, '10').expect(200).expect('Content-Disposition', /saucer\.stl/);
     await download(order, '9').expect(200);
     expect(downloadFile).toHaveBeenCalledTimes(3);

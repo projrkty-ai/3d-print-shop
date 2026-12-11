@@ -7,7 +7,7 @@ import { DimensionsInput } from '../components/customization/DimensionsInput';
 import { SurfaceOptions } from '../components/customization/SurfaceOptions';
 import { useProducts } from '../store/ProductsContext';
 import type { Customization, Product, SurfaceCustomization } from '../types';
-import { customizationSurfaces, defaultCustomization, extrudedTextChoice, normalizeCustomization } from '../utils/customization';
+import { customizationSurfaces, defaultCustomization, extrudedTextChoice, normalizeCustomization, patchCustomizationSurface } from '../utils/customization';
 import { decorationLayoutFor } from '../utils/decorationLayout';
 import { calculatePrice, engravingColor, formatPrice, sizePrice } from '../utils/pricing';
 import { formatDimensions, previewScale } from '../utils/sizing';
@@ -38,11 +38,7 @@ function Preview({ product }: { product: Product }) {
   const extrudedErrors = customizationExtrudedTextErrors(product, customization);
   const update = (patch: Partial<Customization>) => setDraft((previous) => ({ ...previous, ...patch }));
   function updateSurface(plateId: number | undefined, patch: Partial<SurfaceCustomization>) {
-    setDraft((previous) => {
-      if (plateId === undefined) return { ...previous, ...patch };
-      const current = normalizeCustomization(product, previous);
-      return { ...previous, plates: { ...current.plates, [plateId]: { ...(current.plates?.[plateId] ?? current), ...patch } } };
-    });
+    setDraft((previous) => patchCustomizationSurface(product, previous, plateId ?? null, patch));
   }
   return (
     <div className="product product--description">
@@ -61,7 +57,7 @@ function Preview({ product }: { product: Product }) {
             <LazyProductPreview
               shape={product.shape}
               meshUrl={product.mesh?.url}
-              meshPlate={plate?.id ?? product.mesh?.plate}
+              meshPlate={plate?.id}
               color={product.colors.find((color) => color.id === choices.colorId)!.hex}
               partColors={Object.fromEntries(parts.map((part) => [
                 part.key, product.colors.find((color) => color.id === choices.partColors[part.key])?.hex ?? part.fileColor,

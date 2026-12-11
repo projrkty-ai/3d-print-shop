@@ -57,7 +57,7 @@ const customer = { name: 'Anna Nowak', email: 'anna@example.com', address: { lin
 
 const customization: Customization = {
   dimensions: { widthMm: 110, depthMm: 110, heightMm: 200 }, colorId: 'white', partColors: {},
-  engravingText: '', engravingFont: 'Georgia', engravingColorId: null, textureDataUrl: null,
+  engravingText: '', engravingFont: 'Georgia', engravingColorId: null, textureDataUrl: null, plates: {},
 };
 
 async function placeOrder(): Promise<Order> {
@@ -114,7 +114,7 @@ describe('log book', () => {
     await request(app).patch(path).set(admin).send({ status: 'paid' }).expect(200);
     expect(mailer.sent).toEqual([]);
     await request(app).patch(path).set(admin).send({ adminNote: 'Paid by transfer' }).expect(200); // no status change: not logged
-    await request(app).patch(path).set(admin).send({ status: 'shipped', notify: true, note: 'Tracking number: PL123.' }).expect(200);
+    await request(app).patch(path).set(admin).send({ status: 'shipped', correction: true, notify: true, note: 'Tracking number: PL123.' }).expect(200);
     expect(mailer.sent).toEqual([{
       to: { name: 'Anna Nowak', address: 'anna@example.com' },
       subject: `Your order ${order.number} has shipped`,
@@ -149,12 +149,12 @@ describe('log book', () => {
 
   it('tells the customer the price will be quoted while an order has none', async () => {
     const printRequest = await placeRequest();
-    await request(app).patch(`/api/orders/${printRequest.id}`).set(admin).send({ status: 'printing' }).expect(200);
-    await request(app).patch(`/api/orders/${printRequest.id}`).set(admin).send({ status: 'received', notify: true }).expect(200);
+    await request(app).patch(`/api/orders/${printRequest.id}`).set(admin).send({ status: 'printing', correction: true, reason: 'Prints first' }).expect(200);
+    await request(app).patch(`/api/orders/${printRequest.id}`).set(admin).send({ status: 'received', correction: true, reason: 'Started too early', notify: true }).expect(200);
     expect(mailer.sent[0].text).toContain('Price: to be quoted after we review your order');
     const order = await placeOrder();
     await request(app).patch(`/api/orders/${order.id}`).set(admin).send({ status: 'paid' }).expect(200);
-    await request(app).patch(`/api/orders/${order.id}`).set(admin).send({ status: 'received', notify: true }).expect(200);
+    await request(app).patch(`/api/orders/${order.id}`).set(admin).send({ status: 'received', correction: true, reason: 'The transfer bounced', notify: true }).expect(200);
     expect(mailer.sent[1].text).toContain(`Price: $${order.price.total!.toFixed(2)}`);
     expect(mailer.sent[1].text).toContain(`• 2 × Spiral Vase — $${order.items[0].lineTotal!.toFixed(2)}`);
   });

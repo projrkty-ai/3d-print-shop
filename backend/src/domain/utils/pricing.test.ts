@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createSeedProducts } from '../data/seedProducts';
 import type { Customization, Dimensions, Product } from '../types';
 import { defaultCustomization, normalizeCustomization } from './customization';
-import { calculatePrice, catalogMaterial, catalogPricing, pricePerCm3, sizePrice, startingPrice } from './pricing';
-import { DEFAULT_PRICING } from './projectPricing';
+import { DEFAULT_PRICING, calculatePrice, catalogMaterial, catalogPricing, pricePerCm3, sizePrice, startingPrice } from './pricing';
 
 // Spiral Vase: 110 × 110 × 200 mm, 95 cm³, $32 at original size, $5 fixed fee
 // → the remaining $27 is spread over 95 cm³ = $0.284/cm³.
@@ -74,6 +73,7 @@ describe('calculatePrice', () => {
       engravingFont: 'Georgia',
       engravingColorId: null,
       textureDataUrl: 'data:image/jpeg;base64,xyz',
+      plates: {},
     };
     const { lines, unitPrice } = calculatePrice(product, c);
     expect(unitPrice).toBe(32 + 3 + 5 + 7);
@@ -129,7 +129,7 @@ describe('multi-color models', () => {
         { key: 'rim', name: 'Rim', fileColor: '#c9a227' },
       ],
       plates: [],
-      plate: null,
+      selectedPlates: [],
     },
   });
   const original = dims(110, 110, 200);
@@ -176,13 +176,15 @@ describe('multi-color models', () => {
 describe('normalizeCustomization', () => {
   it('falls back to valid choices when options were removed', () => {
     const product = vase();
-    const c = {
+    // A draft saved by an older version: fields the current shape requires are missing.
+    const legacy: Partial<Customization> = {
       dimensions: undefined,
       colorId: 'deleted',
       engravingText: 'Hi',
       engravingFont: 'Comic Sans',
       textureDataUrl: null,
-    } as unknown as Customization;
+    };
+    const c = legacy as Customization;
     expect(normalizeCustomization(product, c)).toMatchObject({
       dimensions: dims(110, 110, 200),
       colorId: 'white',
@@ -238,7 +240,7 @@ describe('engraving text color', () => {
       triangleCount: 1,
       parts: [{ key: 'base', name: 'Base', fileColor: '#000000' }],
       plates: [],
-      plate: null,
+      selectedPlates: [],
     };
     expect(calculatePrice(product, c).lines).toContainEqual({ label: 'Color: Silk Gold', amount: 3, note: 'Base, Engraving' });
   });

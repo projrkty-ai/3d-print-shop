@@ -40,12 +40,12 @@ beforeEach(() => {
     if (String(url).endsWith('/email-templates/delivery')) return Response.json({ transport: 'smtp', from: 'shop@example.com' });
     if (String(url).endsWith('/email-preview')) {
       return Response.json({
-        to: order.customer.email, template: 'paid', subject: 'Payment received for order PF-ORIGINAL',
+        to: order.customer.email, template: 'shipped', subject: 'Order PF-ORIGINAL is on its way',
         body: 'Hello Original Customer', required: ['orderNumber'], missing: [],
       });
     }
     if (String(url).includes('/orders/')) return Response.json({ ...order, ...(options?.method === 'PATCH' ? JSON.parse(String(options.body)) : {}) });
-    if (String(url).endsWith('/orders')) return Response.json([order]);
+    if (new URL(String(url), 'http://admin.test').pathname.endsWith('/orders')) return Response.json([order]);
     if (options?.method === 'PUT') return Response.json({ ...product, ...JSON.parse(String(options.body)) });
     return Response.json([product]);
   });
@@ -156,18 +156,19 @@ describe.each(['en', 'pl'] as const)('%s static administrator UI', (language) =>
   });
 
   it('localizes order processing and the log book without changing saved status IDs, notes or email content', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
     await open(`/admin/orders/${order.id}`);
     expect([...container.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(
       [
         label('Models', 'Modele'), label('Measurements', 'Pomiary'), label('Order processing', 'Obsługa zamówienia'), label('Log book', 'Dziennik'),
-        label('Price', 'Cena'), label('Customer', 'Klient'),
+        label('Price', 'Cena'), label('Customer', 'Klient'), label('Production workflow', 'Proces produkcji'),
       ],
     );
     expect(container.querySelector('textarea')?.value).toBe('Stored English note');
     expect(container.textContent).toContain('Original street');
     await act(async () => {
       const status = container.querySelector('select')!;
-      status.value = 'paid';
+      status.value = 'shipped';
       status.dispatchEvent(new Event('change', { bubbles: true }));
     });
     expect(container.textContent).toContain(label('Email the customer about this change', 'Powiadom klienta e-mailem o tej zmianie'));
@@ -175,10 +176,37 @@ describe.each(['en', 'pl'] as const)('%s static administrator UI', (language) =>
       .find((button) => button.textContent === label('Save and send email', 'Zapisz i wyślij e-mail'))!;
     for (let i = 0; i < 100 && save().disabled; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
     // The email preview shows the template as the server rendered it, untranslated.
-    expect(container.querySelector('.email-preview')?.textContent).toContain('Payment received for order PF-ORIGINAL');
+    expect(container.querySelector('.email-preview')?.textContent).toContain('Order PF-ORIGINAL is on its way');
     await act(async () => save().click());
     const write = request.mock.calls.find(([, options]) => options?.method === 'PATCH');
-    expect(JSON.parse(String(write?.[1]?.body))).toEqual({ status: 'paid', adminNote: 'Stored English note', notify: true });
+    expect(JSON.parse(String(write?.[1]?.body))).toEqual({ status: 'shipped', adminNote: 'Stored English note', revision: 0, notify: true });
+    expect(container.querySelector('.order-processing [role="status"]')?.textContent).toBe(label('Changes saved.', 'Zapisano zmiany.'));
+  });
+
+  it('localizes fulfillment controls without changing saved status IDs or internal notes', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await open(`/admin/orders/${order.id}`);
+    expect(container.textContent).toContain(label('Order processing', 'Obsługa zamówienia'));
+    expect(container.textContent).toContain(label('Production workflow', 'Proces produkcji'));
+    expect(container.textContent).toContain(label('Personalization proof', 'Projekt personalizacji do zatwierdzenia'));
+    expect(container.textContent).toContain(label('Record inspection', 'Zapisz kontrolę'));
+    const note = container.querySelector<HTMLTextAreaElement>('textarea[name="adminNote"]');
+    expect(note?.value).toBe('Stored English note');
+    expect(container.textContent).toContain('Original street');
+    await act(async () => {
+      const statusLabel = [...container.querySelectorAll('label')].find((element) =>
+        element.querySelector('span')?.textContent === label('Status', 'Status'));
+      const status = statusLabel!.querySelector('select')!;
+      status.value = 'shipped';
+      status.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => container.querySelector<HTMLInputElement>('.status-email__notify input')!.click());
+    const save = [...container.querySelectorAll('button')].find((button) => button.textContent === label('Save changes', 'Zapisz zmiany'));
+    await act(async () => save!.click());
+    const write = request.mock.calls.find(([, options]) => options?.method === 'PATCH');
+    expect(JSON.parse(String(write?.[1]?.body))).toEqual(expect.objectContaining({
+      status: 'shipped', adminNote: 'Stored English note', revision: expect.any(Number),
+    }));
     expect(container.querySelector('.order-processing [role="status"]')?.textContent).toBe(label('Changes saved.', 'Zapisano zmiany.'));
   });
 });

@@ -3,6 +3,7 @@ import express, { Router } from 'express';
 import type { AdminAuth } from '../auth';
 import { normalizePrinterModelInput, PRINTER_MODEL_TEMPLATES, PRINTER_PROFILES_MAX_UPLOAD_BYTES, validatePrinterModel } from '../domain/printers';
 import type { Printer, PrinterModel, PrinterModelWithPrinters } from '../domain/types';
+import { sendDownload } from '../download';
 import { HttpError, notFound } from '../http';
 import { t } from '../i18n';
 import { inspectProfilesZip } from '../printerProfiles';
@@ -131,7 +132,7 @@ export function printerModelsRouter(db: Storage, { requireAdmin }: AdminAuth) {
       'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
     });
-    db.printerFiles.openDownloadStream(file.id).on('error', (err) => res.destroy(err)).pipe(res);
+    sendDownload(db.printerFiles.openDownloadStream(file.id), res);
   });
 
   router.delete('/:id/profiles', async (req, res) => {

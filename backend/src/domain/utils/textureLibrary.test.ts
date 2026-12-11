@@ -24,8 +24,8 @@ function plateSet(): Product {
     texture: { enabled: true, price: 7, options: [marble, waves] },
     mesh: {
       ...base.mesh!,
-      plates: [{ id: 1, name: 'Base plate', objectCount: 1 }, { id: 2, name: 'Lid plate', objectCount: 1 }],
-      plate: 1, selectedPlates: [1, 2],
+      plates: [{ id: 1, name: 'Base plate', objectCount: 1, parts: [] }, { id: 2, name: 'Lid plate', objectCount: 1, parts: [] }],
+      selectedPlates: [1, 2],
     },
   };
 }

@@ -3,6 +3,7 @@ import { t } from '../i18n';
 import { MODEL_MAX_UPLOAD_BYTES } from '../domain/config';
 import type { AdminAuth } from '../auth';
 import { MODEL_FILE_URL_PREFIX, type Storage } from '../storage';
+import { sendDownload } from '../download';
 import { HttpError, notFound } from '../http';
 
 /** 3MF is a ZIP archive; STL is either "solid …" text or a binary file with an 84-byte header. */
@@ -20,6 +21,13 @@ export function decodeFileName(header: string | undefined): string {
     // Not URL-encoded; use as is.
   }
   return name.replace(/[^\p{L}\p{N}._\- ]+/gu, '_').slice(0, 255) || 'model';
+}
+
+/** Uploaded model files come from this API; other model URLs (e.g. bundled demos) are site paths or https. */
+export function assertModelUrl(url: string | undefined) {
+  if (!url || (/^\/(?!\/)\S+$/.test(url) && !url.includes('\\'))) return;
+  if (/^https:\/\//i.test(url) && URL.canParse(url) && !/[\s\\]/.test(url) && !new URL(url).username && !new URL(url).password) return;
+  throw new HttpError(400, t('productProblems'), [t('modelUrl')]);
 }
 
 export function modelFilesRouter(db: Storage, { requireAdmin }: AdminAuth) {
@@ -48,7 +56,7 @@ export function modelFilesRouter(db: Storage, { requireAdmin }: AdminAuth) {
   );
 
   router.get('/:id', async (req, res) => {
-    const file = await db.modelFiles.find(String(req.params.id));
+    const file = await db.modelFiles.find(String(req.params.id).toLowerCase());
     if (!file) throw notFound('Model file');
     res.set({
       'Content-Type': 'application/octet-stream',
@@ -56,7 +64,7 @@ export function modelFilesRouter(db: Storage, { requireAdmin }: AdminAuth) {
       // A file's contents never change: replacing a model uploads a new file with a new id.
       'Cache-Control': 'public, max-age=31536000, immutable',
     });
-    db.modelFiles.openDownloadStream(file.id).on('error', (err) => res.destroy(err)).pipe(res);
+    sendDownload(db.modelFiles.openDownloadStream(file.id), res);
   });
 
   return router;

@@ -2,7 +2,7 @@ import { t } from '../../i18n';
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError } from '../../api/client';
-import type { Order, ProjectProduct } from '../../types';
+import type { Order, AdminProjectProduct } from '../../types';
 import { formatPrice } from '../../utils/pricing';
 
 /** Offers a measured external project in the shop's "Print on Demand" tab, priced from its measurements. */
@@ -13,7 +13,7 @@ export function CreateProjectProduct({ order }: { order: Order }) {
   const [published, setPublished] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [created, setCreated] = useState<ProjectProduct | null>(null);
+  const [created, setCreated] = useState<AdminProjectProduct | null>(null);
 
   async function create(event: FormEvent) {
     event.preventDefault();

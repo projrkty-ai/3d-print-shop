@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { analyzeMesh, parseStl, prepareMeshForPreview, MeshFileError } from './mesh';
 
 type Vec = [number, number, number];
@@ -128,6 +128,12 @@ describe('parseStl + analyzeMesh', () => {
 describe('prepareMeshForPreview', () => {
   const prepare = (triangles: Triangle[]) => prepareMeshForPreview(parseStl(binaryStl(triangles)));
 
+  it('rejects zero-extent geometry rather than generating NaN preview positions', () => {
+    const raw = parseStl(binaryStl([[[0, 0, 0], [0, 0, 0], [0, 0, 0]]]));
+    expect(() => prepareMeshForPreview(raw)).toThrow(MeshFileError);
+    raw.dispose();
+  });
+
   it('converts Z-up to Y-up, rests on the ground, centers and scales to 2 units', () => {
     const { geometry } = prepare(boxTriangles(20, 10, 40)); // tall along Z
     const size = geometry.boundingBox!.getSize(new THREE.Vector3());
@@ -165,6 +171,21 @@ describe('prepareMeshForPreview', () => {
     const before = Array.from(raw.getAttribute('position').array);
     prepareMeshForPreview(raw);
     expect(Array.from(raw.getAttribute('position').array)).toEqual(before);
+  });
+
+  it('disposes its working geometry when preparation fails', () => {
+    const source = new THREE.BufferGeometry();
+    const working = new THREE.BufferGeometry();
+    working.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3));
+    const disposed = vi.fn();
+    working.addEventListener('dispose', disposed);
+    vi.spyOn(source, 'clone').mockReturnValue(working);
+    vi.spyOn(working, 'computeVertexNormals').mockImplementation(() => {
+      throw new Error('Normal generation failed.');
+    });
+
+    expect(() => prepareMeshForPreview(source)).toThrow('Normal generation failed.');
+    expect(disposed).toHaveBeenCalledOnce();
   });
 
   it('leaves the inside walls of a hollow model undecorated, so text and textures appear outside only', () => {

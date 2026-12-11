@@ -66,7 +66,7 @@ function order(): Order {
     ...line,
     model: {
       ...baseModel, productId: 'deleted-lamp', productName: 'Lamp',
-      customization: { ...surface({ textureDataUrl: 'data:image/jpeg;base64,AQ==' }), dimensions: { widthMm: 100, depthMm: 100, heightMm: 100 } },
+      customization: { ...surface({ textureDataUrl: 'data:image/jpeg;base64,AQ==' }), dimensions: { widthMm: 100, depthMm: 100, heightMm: 100 }, plates: {} },
     },
   };
   return {
@@ -86,10 +86,10 @@ beforeEach(() => {
     ...vase, id: 'vase',
     model: { widthMm: 100, depthMm: 100, heightMm: 100, volumeCm3: 12 },
     mesh: {
-      ...vase.mesh!, plate: 1, selectedPlates: [1, 2],
+      ...vase.mesh!, selectedPlates: [1, 2],
       plates: [
-        { id: 1, name: 'Base', objectCount: 1, model: { widthMm: 100, depthMm: 100, heightMm: 100, volumeCm3: 10 } },
-        { id: 2, name: 'Lid', objectCount: 1, model: { widthMm: 100, depthMm: 100, heightMm: 20, volumeCm3: 2 } },
+        { id: 1, name: 'Base', objectCount: 1, parts: [], model: { widthMm: 100, depthMm: 100, heightMm: 100, volumeCm3: 10 } },
+        { id: 2, name: 'Lid', objectCount: 1, parts: [], model: { widthMm: 100, depthMm: 100, heightMm: 20, volumeCm3: 2 } },
       ],
     },
   }];

@@ -50,6 +50,7 @@ export function legacyCustomOrdersRouter(db: Storage, modelSearch: ModelSearch) 
   });
   router.post('/', async (req, res) => {
     const order = await createOrder(db, modelSearch, legacyUploadOrderInput.parse(req.body));
+    res.setHeader('Cache-Control', 'no-store');
     res.status(201).location(`/api/orders/${order.id}`).json(legacyUploadOrderResponse(order));
   });
   return router;
@@ -59,6 +60,7 @@ export function legacyProjectOrdersRouter(db: Storage, modelSearch: ModelSearch)
   const router = Router();
   router.post('/', async (req, res) => {
     const order = await createOrder(db, modelSearch, legacyProjectOrderInput.parse(req.body));
+    res.setHeader('Cache-Control', 'no-store');
     res.status(201).location(`/api/orders/${order.id}`).json(order);
   });
   return router;

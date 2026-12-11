@@ -32,16 +32,65 @@ describe('validateProduct', () => {
     expect(errors).toContain('Colored text surcharge must be 0 or more.');
   });
 
-  it('requires a valid plate for products made from a multi-plate project', () => {
+  it('requires a valid plate selection for products made from a multi-plate project', () => {
     const product = createSeedProducts()[0];
     const plates = [
-      { id: 1, name: 'Vase', objectCount: 1 },
-      { id: 2, name: 'Minis', objectCount: 2 },
+      { id: 1, name: 'Vase', objectCount: 1, parts: [] },
+      { id: 2, name: 'Minis', objectCount: 2, parts: [] },
     ];
-    expect(validateProduct({ ...product, mesh: { ...product.mesh!, plates, plate: 2 } })).toEqual([]);
-    expect(validateProduct({ ...product, mesh: { ...product.mesh!, plates, plate: 7 } })).toEqual([
-      'Choose which plate of the project this product is.',
+    expect(validateProduct({ ...product, mesh: { ...product.mesh!, plates, selectedPlates: [2] } })).toEqual([]);
+    expect(validateProduct({ ...product, mesh: { ...product.mesh!, plates, selectedPlates: [7] } })).toEqual([
+      'Choose at least one valid, distinct plate for this product.',
     ]);
+  });
+
+  it('rejects ambiguous color IDs, plate IDs and part keys', () => {
+    const product = createSeedProducts()[0];
+    product.colors.push({ ...product.colors[0] });
+    expect(validateProduct(product)).toContain('Color IDs must be unique.');
+    product.colors.pop();
+    const part = { key: 'body', name: 'Body', fileColor: '#ffffff' };
+    product.mesh!.parts = [part, { ...part }];
+    expect(validateProduct(product)).toContain('Part keys must be unique.');
+    product.mesh!.parts = [];
+    product.mesh!.plates = [
+      { id: 1, name: 'A', objectCount: 1, parts: [] },
+      { id: 1, name: 'B', objectCount: 1, parts: [] },
+    ];
+    product.mesh!.selectedPlates = [1];
+    expect(validateProduct(product)).toContain('Plate IDs must be unique.');
+    product.mesh!.plates[1].id = 2;
+    product.mesh!.plates[0].parts = [part, { ...part }];
+    expect(validateProduct(product)).toContain('Part keys must be unique.');
+  });
+
+  it('allows different plates to share the same filament part key', () => {
+    const product = createSeedProducts()[0];
+    const part = { key: 'filament:1', name: 'Body', fileColor: '#ffffff' };
+    product.mesh!.parts = [part];
+    product.mesh!.plates = [
+      { id: 1, name: 'A', objectCount: 1, parts: [{ ...part }] },
+      { id: 2, name: 'B', objectCount: 1, parts: [{ ...part }] },
+    ];
+    product.mesh!.selectedPlates = [1, 2];
+    expect(validateProduct(product)).toEqual([]);
+  });
+
+  it('validates selected plate measurements without rejecting thin plates or unselected models', () => {
+    const product = createSeedProducts()[0];
+    product.mesh!.plates = [
+      { id: 1, name: 'Thin', objectCount: 1, parts: [], model: { widthMm: 10, depthMm: 10, heightMm: 2, volumeCm3: 0.1 } },
+      { id: 2, name: 'Invalid', objectCount: 1, parts: [], model: { widthMm: 1000, depthMm: 1, heightMm: 1, volumeCm3: 99999 } },
+    ];
+    product.mesh!.selectedPlates = [1];
+    expect(validateProduct(product)).toEqual([]);
+    product.mesh!.selectedPlates = [2];
+    expect(validateProduct(product)).toContain(
+      'Invalid: Selected plate measurements must have positive dimensions, fit the printer, and have a valid solid volume.',
+    );
+    product.mesh!.selectedPlates = [1];
+    product.mesh!.plates[0].model!.volumeCm3 = 0;
+    expect(validateProduct(product)).toHaveLength(1);
   });
 
   it('rejects a fixed fee above the original-size price', () => {
@@ -50,14 +99,23 @@ describe('validateProduct', () => {
     ]);
   });
 
+  it('allows discounts unless their combined attainable price becomes negative', () => {
+    const product = createSeedProducts()[1];
+    product.basePrice = product.fixedFee = 5;
+    product.colors[0].priceDelta = -2;
+    expect(validateProduct(product)).toEqual([]);
+    product.colors[1].priceDelta = -4;
+    expect(validateProduct(product)).toContain('Color discounts must not make a configuration price negative.');
+  });
+
   it('validates multi-plate selections and allows the combined volume of several plates', () => {
     const original = createSeedProducts()[0];
     const product = {
       ...original,
       model: { widthMm: 10, depthMm: 10, heightMm: 10, volumeCm3: 2 },
       mesh: { ...original.mesh!, plates: [
-        { id: 1, name: 'A', objectCount: 1 }, { id: 2, name: 'B', objectCount: 1 },
-      ], plate: 1, selectedPlates: [1, 2] },
+        { id: 1, name: 'A', objectCount: 1, parts: [] }, { id: 2, name: 'B', objectCount: 1, parts: [] },
+      ], selectedPlates: [1, 2] },
     };
     expect(validateProduct(product)).toEqual([]);
     for (const selectedPlates of [[], [1, 1], [1, 99]]) {

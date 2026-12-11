@@ -8,7 +8,7 @@ import {
 } from './orders/upload';
 import { modelSearchFromEnv } from './modelSearch';
 import { createSeedPrintSettings, layerFitsNozzle, layerHeightRange, SEED_PROFILES, validatePrintSettings } from './domain/printSettings';
-import type { Customer, Order, PrintSettings, UploadItemInput, UploadModel } from './domain/types';
+import type { Customer, Order, PlacedOrder, PrintSettings, UploadItemInput, UploadModel } from './domain/types';
 import { seedPrintSettings, type Storage } from './storage';
 import { deleteAllOrders, openTestStorage } from './storage/testStorage';
 
@@ -255,7 +255,7 @@ describe('orders of uploaded models', () => {
     const stl = await upload(STL, 'vase.stl');
     const project = await upload(THREE_MF, 'lid.3mf');
     const response = await submit([line(stl, 3), line(project)], { customerNote: '  PETG, black please  ' }).expect(201);
-    const created = response.body as Order;
+    const created = response.body as PlacedOrder;
     expect(response.headers.location).toBe(`/api/orders/${created.id}`);
     expect(created).toMatchObject({
       status: 'received', source: 'upload', currency: 'USD', adminNote: '', customer, customerNote: 'PETG, black please',
@@ -274,7 +274,9 @@ describe('orders of uploaded models', () => {
     }]);
     expect(created.number).toMatch(/^CP-\d{6}-[A-HJ-NP-Z2-9]{4}$/);
     expect(JSON.stringify(created)).not.toContain(stl.uploadKey);
-    expect(await db.orders.get(created.id)).toEqual(created);
+    const { trackingToken, ...stored } = created;
+    expect(trackingToken).toMatch(/^[\w-]{43}$/);
+    expect(await db.orders.get(created.id)).toEqual(stored);
     expect((await db.customerFiles.find(stl.fileId))?.metadata.orderId).toBe(created.id);
     expect(await db.logBook.list(created.id)).toEqual([expect.objectContaining({ type: 'status', from: null, to: 'received' })]);
 

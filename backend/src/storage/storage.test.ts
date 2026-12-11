@@ -634,7 +634,7 @@ describe.runIf((process.env.TEST_DATABASE ?? 'sqlite') === 'sqlite')('SQLite fil
     const tables = check.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => row.name);
     expect(tables).not.toContain('custom_orders');
     expect(tables).not.toContain('project_orders');
-    expect(check.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
+    expect(check.prepare('PRAGMA user_version').get()).toEqual({ user_version: 7 });
     check.close();
   });
 

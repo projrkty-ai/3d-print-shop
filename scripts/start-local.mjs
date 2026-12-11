@@ -1,7 +1,7 @@
 // Starts the whole shop for local development with one command:
-//   node scripts/start-local.mjs            (add --install to run `npm ci` in every application first)
+//   node scripts/start-local.mjs            (add --install to reinstall every application's dependencies first)
 //
-// - Installs dependencies of applications that have none yet (`npm ci`).
+// - Installs dependencies of applications that have none yet (from their own lockfiles).
 // - Creates missing `.env` files from `.env.example`; the backend gets a random admin key.
 // - Starts the API (SQLite by default, no database server needed), waits until it answers,
 //   then starts the storefront and the administration, with labelled output.
@@ -64,7 +64,8 @@ for (const app of APPS) {
   const cwd = join(ROOT, app.dir);
   if (!args.has('--install') && existsSync(join(cwd, 'node_modules'))) continue;
   console.log(paint('1', `Installing ${app.dir} dependencies (npm ci)…`));
-  const result = spawnSync('npm', ['ci'], { cwd, stdio: 'inherit', shell: WINDOWS });
+  // The root workspace has no lockfile; every application installs from its own.
+  const result = spawnSync('npm', ['ci', '--workspaces=false'], { cwd, stdio: 'inherit', shell: WINDOWS });
   if (result.status !== 0) fail(`npm ci failed in ${app.dir}.`);
 }
 

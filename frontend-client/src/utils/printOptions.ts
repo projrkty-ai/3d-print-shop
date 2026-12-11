@@ -2,22 +2,12 @@ import profiles from '../slicer/engine/profiles.json';
 import type { ProfilePreset } from '../slicer/engine/index.mjs';
 import { buildCatalog, type ProfileCatalog } from '../slicer/profileCatalog';
 import type { CustomerSlicingProfile, FilamentColor, FilamentType, PrintSettings } from '../types';
+import type { ModelPart } from './modelParts';
 
-/** Part key of models without colors of their own. */
-export const SINGLE_PART_KEY = 'model';
+export { SINGLE_PART_KEY, type ModelPart } from './modelParts';
 
 /** The bundled OrcaSlicer presets (the same as the shop's). */
 export const slicerCatalog: ProfileCatalog = buildCatalog(profiles as ProfilePreset[]);
-
-/** A color part of a customer's model, as read in the browser. */
-export interface ModelPart {
-  key: string;
-  name: string;
-  /** The part's color in the file (#rrggbb), or null when the file has none. */
-  fileColor: string | null;
-  /** Share of the model's material, estimated from surface area; the shares add up to 1. */
-  share: number;
-}
 
 export interface PartChoice {
   filamentId: string;

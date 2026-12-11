@@ -1,0 +1,5 @@
+{
+  "name": "printforge-workspace",
+  "private": true,
+  "workspaces": ["backend", "frontend-client", "frontend-admin"]
+}

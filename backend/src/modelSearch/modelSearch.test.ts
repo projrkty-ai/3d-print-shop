@@ -245,7 +245,10 @@ describe('MakerWorld', () => {
   });
 });
 
-const stubProvider = (source: ModelSearchProvider['source'], search: ModelSearchProvider['search']): ModelSearchProvider => ({
+const stubProvider = (
+  source: ModelSearchProvider['source'], search: ModelSearchProvider['search'], popular: ModelSearchProvider['popular'] = async () => providerPage([]),
+): ModelSearchProvider => ({
+  popularUrl: `https://${source}.example/popular`, popular,
   source, label: source, configured: true, searchUrl: (query) => `https://${source}.example/search?q=${query}`, search,
   projectId: (url) => (url.hostname === `${source}.example` ? url.pathname.slice(1) : null),
   project: async (id) => ({
@@ -259,6 +262,91 @@ const result = (source: ModelSearchResult['source'], id: string): ModelSearchRes
 });
 const providerPage = (results: ModelSearchResult[], total: number | null = results.length, next: SourcePosition | null = null): ProviderPage =>
   ({ results, total, next });
+
+describe('popular models of the week', () => {
+  it('asks Printables for the most liked models of the last 7 days and continues with its cursor', async () => {
+    const items = [
+      { id: '1', name: 'Car clips', slug: 'car-clips', summary: 'Clips', image: null, user: { publicUsername: 'anna' }, nsfw: false },
+      { id: '2', name: 'Adult', nsfw: true },
+    ];
+    const { fetch, calls } = fakeFetch(() => Response.json({ data: { result: { items, cursor: 'c2' } } }));
+    const provider = printablesProvider({ fetch });
+    const page = await provider.popular(options(null, 2));
+    const body = graphql(calls[0].init);
+    expect(body.query).toContain('morePrints');
+    expect(body.query).toContain('nsfw');
+    expect(body.variables).toEqual({ limit: 2, cursor: null, ordering: '-likes_count_7_days' });
+    expect(page.results).toEqual([{
+      source: 'printables', id: '1', title: 'Car clips', description: 'Clips', thumbnailUrl: null,
+      url: 'https://www.printables.com/model/1-car-clips', author: 'anna',
+    }]);
+    expect(page.total).toBeNull();
+
+    await provider.popular(options(page.next, 2));
+    expect(graphql(calls[1].init).variables).toEqual({ limit: 2, cursor: 'c2', ordering: '-likes_count_7_days' });
+
+    const { fetch: broken } = fakeFetch(() => Response.json({ errors: [{ message: 'Schema changed' }] }));
+    await expect(printablesProvider({ fetch: broken }).popular(options())).rejects.toThrow('Schema changed');
+  });
+
+  it('asks MakerWorld for the most downloaded designs published in the last 7 days', async () => {
+    const { fetch, calls } = fakeFetch((url) => url.pathname.endsWith('/design2')
+      ? new Response('blocked', { status: 403 })
+      : Response.json({ total: 10000, hits: [{ id: 7, title: 'New lamp' }, { id: 8, title: 'Adult', nsfw: true }] }));
+    const provider = makerWorldProvider({ fetch });
+    const page = await provider.popular(options(null, 2));
+    expect(Object.fromEntries(calls[1].url.searchParams)).toEqual({ orderBy: 'downloadCount', designCreateSince: '7', limit: '2', offset: '0' });
+    expect(page.results.map((model) => model.id)).toEqual(['7']);
+    expect(page.next).toEqual({ variant: 1, offset: 2 });
+    await provider.popular(options(page.next, 2));
+    expect(calls[2].url.pathname).toBe('/api/v1/search-service/select/design');
+    expect(calls[2].url.searchParams.get('offset')).toBe('2');
+  });
+
+  it('asks Thingiverse for the most popular things posted in the last 7 days', async () => {
+    const { fetch, calls } = fakeFetch(() => Response.json({ total: 5, hits: [thingHit(1, { description: 'x' }), thingHit(2, { is_nsfw: true })] }));
+    const page = await thingiverseProvider({ token: 'secret-app-token', fetch }).popular(options({ page: 2 }, 2));
+    expect(calls[0].url.origin + calls[0].url.pathname).toBe('https://api.thingiverse.com/search/');
+    expect(Object.fromEntries(calls[0].url.searchParams)).toEqual({ type: 'things', per_page: '2', page: '2', sort: 'popular', posted_after: 'now-7d' });
+    expect((calls[0].init.headers as Record<string, string>).Authorization).toBe('Bearer secret-app-token');
+    expect(page.results.map((model) => model.id)).toEqual(['1']);
+    expect(page.next).toEqual({ page: 3 });
+  });
+
+  it('combines the sites like a search, with its own cache, and reports failing and unconfigured sites', async () => {
+    const search = vi.fn(async () => providerPage([result('printables', 'found')]));
+    const printables = vi.fn(async ({ position }: { position: SourcePosition | null }) =>
+      providerPage([result('printables', position?.cursor ?? 'first')], null, position ? null : { cursor: 'c2' }));
+    const makerworld = vi.fn(async (): Promise<ProviderPage> => { throw new Error('HTTP 403'); });
+    const log = vi.fn();
+    const models = createModelSearch({
+      providers: [
+        { ...stubProvider('thingiverse', search), configured: false },
+        stubProvider('printables', search, printables), stubProvider('makerworld', search, makerworld),
+      ],
+      cacheTtlMs: 0, log,
+    });
+    const first = await models.popular();
+    expect(first.query).toBe('');
+    expect(first.results.map((model) => model.id)).toEqual(['first']);
+    expect(first.sources.map(({ source, status, searchUrl }) => [source, status, searchUrl])).toEqual([
+      ['thingiverse', 'unconfigured', 'https://thingiverse.example/popular'],
+      ['printables', 'ok', 'https://printables.example/popular'],
+      ['makerworld', 'error', 'https://makerworld.example/popular'],
+    ]);
+    expect(first.next).toEqual({ printables: { cursor: 'c2' } });
+    expect(log).toHaveBeenCalledWith('Model search: makerworld failed for popular models: HTTP 403');
+
+    const more = await models.popular(first.next!);
+    expect(more.results.map((model) => model.id)).toEqual(['c2']);
+    expect(more.next).toBeNull();
+
+    await models.popular();
+    expect(printables).toHaveBeenCalledTimes(2); // the first page came from the cache
+    expect(makerworld).toHaveBeenCalledTimes(2); // failures are asked again
+    expect(search).not.toHaveBeenCalled();
+  });
+});
 
 describe('combined search', () => {
   it('interleaves sources, reports totals, keeps results when one source fails and caches only successes', async () => {
@@ -561,6 +649,7 @@ describe('GET /api/model-search', () => {
   };
   const searchStub = (project: ModelSearch['project']): ModelSearch => ({
     search: vi.fn(),
+    popular: vi.fn(),
     projectFromUrl: (url) => (url.includes('printables.com/model/12345') ? { source: 'printables', id: '12345' } : null),
     project,
     downloadFile: vi.fn(),
@@ -600,6 +689,18 @@ describe('GET /api/model-search', () => {
     const more = await request(app).get('/api/model-search').query({ q: 'twisted vase', cursor: response.body.nextCursor }).expect(200);
     expect(search).toHaveBeenLastCalledWith('twisted vase', { printables: { variant: 0, cursor: 'abc', offset: 12 }, thingiverse: { page: 2 } });
     expect(more.body.nextCursor).toBeNull();
+  });
+
+  it('returns the popular models without a query, page by page', async () => {
+    const popular = vi.fn(async () => page('', { makerworld: { variant: 0, offset: 12 } }));
+    const app = createApp({ db, adminToken: 'token', modelSearch: { ...searchStub(vi.fn()), popular } });
+    const first = await request(app).get('/api/model-search/popular').expect(200);
+    expect(popular).toHaveBeenCalledWith(undefined);
+    expect(first.body).toEqual({ query: '', results: [result('printables', '1')], sources: [], nextCursor: expect.any(String) });
+    await request(app).get('/api/model-search/popular').query({ cursor: first.body.nextCursor }).expect(200);
+    expect(popular).toHaveBeenLastCalledWith({ makerworld: { variant: 0, offset: 12 } });
+    await request(app).get('/api/model-search/popular').query({ cursor: 'not base64!' }).expect(400);
+    expect(popular).toHaveBeenCalledTimes(2);
   });
 
   it('rejects missing, too short and too long queries', async () => {

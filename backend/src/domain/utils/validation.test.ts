@@ -32,15 +32,15 @@ describe('validateProduct', () => {
     expect(errors).toContain('Colored text surcharge must be 0 or more.');
   });
 
-  it('requires a valid plate for products made from a multi-plate project', () => {
+  it('requires a valid plate selection for products made from a multi-plate project', () => {
     const product = createSeedProducts()[0];
     const plates = [
-      { id: 1, name: 'Vase', objectCount: 1 },
-      { id: 2, name: 'Minis', objectCount: 2 },
+      { id: 1, name: 'Vase', objectCount: 1, parts: [] },
+      { id: 2, name: 'Minis', objectCount: 2, parts: [] },
     ];
-    expect(validateProduct({ ...product, mesh: { ...product.mesh!, plates, plate: 2 } })).toEqual([]);
-    expect(validateProduct({ ...product, mesh: { ...product.mesh!, plates, plate: 7 } })).toEqual([
-      'Choose which plate of the project this product is.',
+    expect(validateProduct({ ...product, mesh: { ...product.mesh!, plates, selectedPlates: [2] } })).toEqual([]);
+    expect(validateProduct({ ...product, mesh: { ...product.mesh!, plates, selectedPlates: [7] } })).toEqual([
+      'Choose at least one valid, distinct plate for this product.',
     ]);
   });
 
@@ -56,14 +56,21 @@ describe('validateProduct', () => {
       ...original,
       model: { widthMm: 10, depthMm: 10, heightMm: 10, volumeCm3: 2 },
       mesh: { ...original.mesh!, plates: [
-        { id: 1, name: 'A', objectCount: 1 }, { id: 2, name: 'B', objectCount: 1 },
-      ], plate: 1, selectedPlates: [1, 2] },
+        { id: 1, name: 'A', objectCount: 1, parts: [] }, { id: 2, name: 'B', objectCount: 1, parts: [] },
+      ], selectedPlates: [1, 2] },
     };
     expect(validateProduct(product)).toEqual([]);
     for (const selectedPlates of [[], [1, 1], [1, 99]]) {
       expect(validateProduct({ ...product, mesh: { ...product.mesh, selectedPlates } }))
         .toContain('Choose at least one valid, distinct plate for this product.');
     }
+  });
+
+  it('accepts solid blocks whose rounded volume slightly exceeds their rounded box', () => {
+    const cube = { widthMm: 15, depthMm: 15, heightMm: 15, volumeCm3: 3.4 };
+    expect(validateProduct({ ...createSeedProducts()[0], model: cube }).filter((error) => error.includes('bounding box'))).toEqual([]);
+    expect(validateProduct({ ...createSeedProducts()[0], model: { ...cube, volumeCm3: 3.6 } })
+      .some((error) => error.includes('bounding box'))).toBe(true);
   });
 
   it('catches a volume entered in mm³ instead of cm³', () => {

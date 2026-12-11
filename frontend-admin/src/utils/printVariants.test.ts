@@ -45,6 +45,7 @@ function starSet(): Product {
   const product = createSeedProducts().find((p) => p.id === 'star-vase-set')!;
   return {
     ...product,
+    scaling: undefined,
     catalogPricing: rates,
     slicing: [
       // 2 h + 100 g → $4 + $2.50; 1 h + 40 g → $2 + $1.00
@@ -145,7 +146,7 @@ describe('sliced print variants', () => {
 
   it('uses one entry for the whole model of a file without plates', () => {
     const vase = createSeedProducts().find((p) => p.id === 'twisted-star-vase')!;
-    const product: Product = { ...vase, catalogPricing: rates, slicing: [plateSlicing(null, [variant('a', 60, 50)])] };
+    const product: Product = { ...vase, scaling: undefined, catalogPricing: rates, slicing: [plateSlicing(null, [variant('a', 60, 50)])] };
     expect(slicingErrors(product)).toEqual([]);
     const defaults = normalizeCustomization(product, defaultCustomization(product));
     expect(defaults.variantId).toBe('a');

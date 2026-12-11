@@ -13,9 +13,7 @@ import {
   type SlicingMatrix,
 } from '../../utils/printVariantMatrix';
 import { formatScale, slicedScales } from '../../utils/scaling';
-import { formatDuration } from '../../utils/projectPricing';
-import { durationUnits } from './PricingBreakdown';
-import { MATERIAL_LABELS } from './orderDisplay';
+import { formatDuration, MATERIAL_LABELS } from './orderDisplay';
 
 type SlicingUpdate = (update: (slicing: PlateSlicing[]) => PlateSlicing[]) => void;
 
@@ -28,6 +26,8 @@ interface Props {
   /** Injectable for tests; downloads the product's model file. */
   loadModel?: (url: string) => Promise<ArrayBuffer>;
   disabled?: boolean;
+  /** Reports a running slice, whose results belong to the current model file. Must be stable. */
+  onBusyChange?: (busy: boolean) => void;
 }
 
 interface Run {
@@ -48,10 +48,20 @@ const toggled = (list: string[], value: string, on: boolean) => (on ? (list.incl
  * chosen printer × process × filament presets in the browser; the resulting print times and
  * filament weights (editable) price the variants customers choose from.
  */
-export function PrintVariantsEditor({ product, onChange, createClient = createSlicerClient, loadModel = loadModelBuffer, disabled = false }: Props) {
+export function PrintVariantsEditor({ product, onChange, createClient = createSlicerClient, loadModel = loadModelBuffer, disabled = false, onBusyChange }: Props) {
   const clientRef = useRef<SlicerClient | null>(null);
   const getClient = () => (clientRef.current ??= createClient());
-  useEffect(() => () => clientRef.current?.dispose(), []);
+  // A run that is still going when the editor is replaced must not reach the next draft.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clientRef.current?.dispose();
+      clientRef.current = null;
+      onBusyChange?.(false);
+    };
+  }, [onBusyChange]);
   const [run, setRun] = useState<Run | null>(null);
   const [runErrors, setRunErrors] = useState<string[]>([]);
   const [surfaceId, setSurfaceId] = useState<number | null>(null);
@@ -62,7 +72,9 @@ export function PrintVariantsEditor({ product, onChange, createClient = createSl
     return (
       <section className="card">
         <h2>{t("Print variants (slicing)")}</h2>
-        <p className="muted">{t("Add a 3D model file to slice print variants.")}</p>
+        <p className="muted">{product.template
+          ? t("Parametric templates are priced by volume and cannot have print variants.")
+          : t("Add a 3D model file to slice print variants.")}</p>
       </section>
     );
   }
@@ -89,10 +101,12 @@ export function PrintVariantsEditor({ product, onChange, createClient = createSl
     const runScales = [...scales];
     const total = combos.length * runScales.length;
     setRunErrors([]);
+    onBusyChange?.(true);
     setRun({ plateId: target.plateId, index: 0, total, label: '', stage: 'loading', fraction: 0 });
     const problems: string[] = [];
     try {
       const bytes = await loadModel(mesh.url);
+      if (!mounted.current) return;
       combos: for (const [comboIndex, presets] of combos.entries()) {
         for (const [scaleIndex, scale] of runScales.entries()) {
           const label = `${presetsText(presets)} · ${formatScale(scale)}`;
@@ -102,6 +116,7 @@ export function PrintVariantsEditor({ product, onChange, createClient = createSl
               useProjectSettings: false, ...presets, support: settings.support ? 'on' : 'off', plate: target.plateId ?? 1,
               copies: 1, scale, calibration: true, overrides: settings.overrides, gcode: false,
             }, (stage, fraction) => setRun((current) => current && { ...current, stage, fraction }));
+            if (!mounted.current) return;
             update(target.plateId, (current) => mergeSliced(current, [{ presets, scale, result }], undefined, undefined, runScales));
           } catch (err) {
             if (err instanceof SliceCancelledError) break combos;
@@ -114,8 +129,11 @@ export function PrintVariantsEditor({ product, onChange, createClient = createSl
     } catch (err) {
       problems.push(err instanceof Error ? err.message : String(err));
     } finally {
-      setRun(null);
-      setRunErrors(problems);
+      if (mounted.current) {
+        setRun(null);
+        setRunErrors(problems);
+        onBusyChange?.(false);
+      }
     }
   }
 
@@ -385,7 +403,7 @@ function VariantRows({ variant, plateId, isDefault, rates, scales, disabled, onC
                     onChange={(event) => { const printMinutes = event.target.valueAsNumber; setMeasurements(point, (m) => ({ ...m, printMinutes })); }}
                     aria-label={t("Print time of {0} at {1} in minutes", name, scaleName)} />
                   {Number.isFinite(measurements.printMinutes) && (
-                    <small className="muted"> {formatDuration(Math.round(measurements.printMinutes), durationUnits())}</small>
+                    <small className="muted"> {formatDuration(Math.round(measurements.printMinutes))}</small>
                   )}
                 </td>
                 <td>

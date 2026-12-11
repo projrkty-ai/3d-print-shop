@@ -4,11 +4,9 @@ import { Link, useParams } from 'react-router';
 import { api, ApiError } from '../../api/client';
 import { LoadState } from '../../components/LoadState';
 import type { OrderStatus, QueueEntry } from '../../types';
-import { formatDuration } from '../../utils/projectPricing';
 import { formatDimensions } from '../../utils/sizing';
-import { formatDateTime, OrderSourceBadge, OrderStatusBadge, STATUS_LABELS } from './orderDisplay';
+import { formatDateTime, formatDuration, OrderSourceBadge, OrderStatusBadge, STATUS_LABELS } from './orderDisplay';
 import { PrintersNav } from './printerDisplay';
-import { durationUnits } from './PricingBreakdown';
 import { useAdminData } from './useAdminData';
 
 type Banner = { kind: 'success' | 'error'; text: string; details?: string[] };
@@ -54,8 +52,12 @@ export function AdminPrinterQueuePage() {
     }
   }
 
+  /** Finishing a print whose start nobody recorded skips a status, which the history explains. */
   const setStatus = (entry: QueueEntry, status: OrderStatus) =>
-    act(entry, () => api.updateOrder(entry.order.id, { status, notify }), t("Order {0}: {1}.", entry.order.number, STATUS_LABELS[status]));
+    act(entry, () => api.updateOrder(entry.order.id, {
+      status, notify,
+      ...(status === 'done' && !entry.printJob.startedAt && { correction: true, reason: t("Marked done in the printer's queue without recording the start.") }),
+    }), t("Order {0}: {1}.", entry.order.number, STATUS_LABELS[status]));
 
   function remove(entry: QueueEntry) {
     if (!window.confirm(t("Take order {0} out of the queue? It goes back to {1}.", entry.order.number, STATUS_LABELS[entry.printJob.previousStatus]))) return;
@@ -76,7 +78,7 @@ export function AdminPrinterQueuePage() {
           <p className="muted">
             {formatCount('order', entries.length)}
             {' · '}{t("An order queued now would start {0}.", formatDateTime(printer.queue.nextStart))}
-            {' '}{t("Estimates add a break of {0} between prints.", formatDuration(gapMinutes, durationUnits()))}
+            {' '}{t("Estimates add a break of {0} between prints.", formatDuration(gapMinutes))}
           </p>
         </div>
         <div className="admin__header-actions">
@@ -125,7 +127,7 @@ export function AdminPrinterQueuePage() {
                   <td>{entry.order.customerName}</td>
                   <td className="printer-queue__models">{entry.order.models}</td>
                   <td><OrderStatusBadge status={entry.order.status} /></td>
-                  <td>{formatDuration(entry.printJob.printMinutes, durationUnits())}</td>
+                  <td>{formatDuration(entry.printJob.printMinutes)}</td>
                   <td>
                     {formatDateTime(entry.estimatedStart)}
                     {started && <div className="muted">{t("started")}</div>}

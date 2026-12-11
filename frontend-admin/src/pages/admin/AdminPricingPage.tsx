@@ -78,7 +78,8 @@ function PricingForm({ settings, onSaved }: { settings: PricingSettings; onSaved
         <div>
           <h1>{t("Pricing")}</h1>
           <p className="muted">{t("Catalog and Print on Demand prices follow these rates. Placed orders keep their prices.")}</p>
-          <p className="muted">{t("Catalog prices use the current Pricing rates: estimated weight = volume × 1.3 g/cm³ × 30%; estimated print time = weight ÷ 20 g/hour. Handling is charged once per order.")}</p>
+          <p className="muted">{t("Products without print variants are priced by volume: estimated weight = volume × 1.3 g/cm³ × 30%; estimated print time = weight ÷ 20 g/hour. Handling is charged once per order.")}</p>
+          <p className="muted">{t("Products with print variants are priced from their sliced measurements: print time × hourly rate + filament used × price per kilogram.")}</p>
           <p className="muted">
             {t("Orders that need a quote are priced from their measurements as handling fee + print time × hourly rate + filament used × price per kilogram.")}
             {' '}

@@ -1,6 +1,6 @@
 // Generates the 3D-lettering font used by both frontends: a three.js typeface JSON subset of
 // DejaVu Sans (digits, basic punctuation and Latin letters incl. European accents), written to
-// frontend-*/src/fonts/ together with the font license. The output is committed; rerun only to
+// shared/frontend/fonts/ together with the font license. The output is committed; rerun only to
 // change the subset. No dependencies; reads the system TTF (or the path given as an argument).
 // Run: node scripts/generate-3d-font.mjs [path/to/DejaVuSans.ttf]
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -212,9 +212,7 @@ try {
 } catch {
   license += 'See https://dejavu-fonts.github.io/License.html for the Bitstream Vera / DejaVu license.';
 }
-for (const app of ['frontend-client', 'frontend-admin']) {
-  const out = fileURLToPath(new URL(`../${app}/src/fonts/`, import.meta.url));
-  writeFileSync(`${out}lettering.typeface.json`, json);
-  writeFileSync(`${out}lettering-font-license.txt`, license);
-  console.log(`Wrote ${app}/src/fonts/lettering.typeface.json (${Math.round(json.length / 1024)} kB, ${Object.keys(glyphs).length} glyphs)`);
-}
+const out = fileURLToPath(new URL('../shared/frontend/fonts/', import.meta.url));
+writeFileSync(`${out}lettering.typeface.json`, json);
+writeFileSync(`${out}lettering-font-license.txt`, license);
+console.log(`Wrote shared/frontend/fonts/lettering.typeface.json (${Math.round(json.length / 1024)} kB, ${Object.keys(glyphs).length} glyphs)`);

@@ -26,13 +26,16 @@ export function AdminProductsPage() {
   );
 
   /** Runs an API action for one product row, showing failures in a banner. */
-  async function run(product: Product, action: () => Promise<unknown>) {
+  async function run(product: Product, action: () => Promise<Product | void>) {
+    if (busyId !== null) return;
     setError(null);
     setBusyId(product.id);
     try {
       await action();
     } catch (err) {
       setError(`${product.name}: ${err instanceof ApiError ? [err.message, ...err.details].join(' ') : t("Something went wrong.")}`);
+      // Another session changed this product; without its new revision every retry would conflict again.
+      if (err instanceof ApiError && err.status === 409) await reload();
     } finally {
       setBusyId(null);
     }
@@ -44,7 +47,7 @@ export function AdminProductsPage() {
   const duplicate = (product: Product) =>
     run(product, async () => {
       // The copy shares the model file; the server keeps it until no product uses it.
-      const copy = await createProduct(toProductBody({ ...product, name: `${product.name} (copy)`, published: false }));
+      const copy = await createProduct(toProductBody({ ...product, name: t("{0} (copy)", product.name), published: false }));
       navigate(`/admin/products/${copy.id}`);
     });
 
@@ -83,6 +86,7 @@ export function AdminProductsPage() {
         type="search"
         className="admin__search"
         placeholder={t("Search by name or category…")}
+        aria-label={t("Search by name or category…")}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
       />
@@ -143,7 +147,7 @@ export function AdminProductsPage() {
                       type="checkbox"
                       checked={product.published}
                       onChange={(e) => void togglePublished(product, e.target.checked)}
-                      disabled={busyId === product.id}
+                      disabled={busyId !== null}
                       aria-label={t("Published: {0}", product.name)}
                     />
                     <span />
@@ -157,13 +161,13 @@ export function AdminProductsPage() {
                       type="button"
                       className="btn btn--small btn--ghost"
                       onClick={() => void duplicate(product)}
-                      disabled={busyId === product.id}
+                      disabled={busyId !== null}
                     >{t("Duplicate")}</button>
                     <button
                       type="button"
                       className="btn btn--small btn--ghost btn--danger"
                       onClick={() => remove(product)}
-                      disabled={busyId === product.id}
+                      disabled={busyId !== null}
                     >{t("Delete")}</button>
                   </div>
                 </td>

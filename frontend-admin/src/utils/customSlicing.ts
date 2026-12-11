@@ -1,7 +1,7 @@
 import type { SlicerClient } from '../slicer/client';
 import type { EstimateResult } from '../slicer/engine/index.mjs';
 import type { MeasurementsInput, PrintMaterial, SlicerPresets } from '../types';
-import type { ModelPart } from './printEstimate';
+import { partGrams, type ModelPart } from './modelParts';
 
 const round = (value: number, digits: number) => Math.round(value * 10 ** digits) / 10 ** digits;
 
@@ -22,25 +22,6 @@ export interface SlicedCopy {
   perExtruder: EstimateResult['per_extruder'];
   /** Grams of every run, in the order of the runs. */
   perRun: number[];
-}
-
-/**
- * Grams of every color part from the slicer's filament per extruder: Bambu/Orca projects name their
- * parts after extruders (`filament:N`); single-color models take everything; other color parts are
- * split by their share of the model. Filament of extruders without a part goes to the first part.
- */
-export function partGrams(parts: ModelPart[], perExtruder: EstimateResult['per_extruder'], totalGrams: number): MeasurementsInput['filaments'] {
-  if (parts.length === 1) return [{ key: parts[0].key, grams: round(totalGrams, 2) }];
-  const extruderOf = (key: string) => /^filament:(\d+)$/.exec(key)?.[1];
-  if (parts.every((part) => extruderOf(part.key))) {
-    const grams = new Map(parts.map((part) => [part.key, 0]));
-    for (const { extruder, weight_g } of perExtruder) {
-      const part = parts.find((candidate) => Number(extruderOf(candidate.key)) === extruder) ?? parts[0];
-      grams.set(part.key, grams.get(part.key)! + weight_g);
-    }
-    return parts.map((part) => ({ key: part.key, grams: round(grams.get(part.key)!, 2) }));
-  }
-  return parts.map((part) => ({ key: part.key, grams: round(totalGrams * part.share, 2) }));
 }
 
 /**

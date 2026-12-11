@@ -4,11 +4,14 @@ import { Link } from 'react-router';
 import { api, ApiError } from '../api/client';
 import { CustomerFields, customerForSubmission, ErrorBanner } from '../components/CustomerFields';
 import { ModelPreviewDialog } from '../components/ModelPreviewDialog';
+import { OrderTracking } from '../components/OrderTracking';
 import { PrintOptionsEditor, PrintOptionsSummary } from '../components/PrintOptions';
 import { CUSTOM_ORDER_MAX_FILES, MAX_QUANTITY, MODEL_MAX_UPLOAD_BYTES, PRINT_MAX_MM, RECOLOR_MAX_BYTES } from '../config';
+import { mayBePlaced, placeOrder } from '../store/checkoutKey';
 import { useCustomPrint, type DraftModel } from '../store/CustomPrintContext';
+import { toLastOrder, useLastOrder } from '../store/LastOrderContext';
 import { SliceCancelledError } from '../slicer/client';
-import type { CustomerUpload, CustomPrintMeasurements, Order, PrintSettings } from '../types';
+import type { CustomerUpload, CustomPrintMeasurements, PlacedOrder, PrintSettings } from '../types';
 import type { CustomModelInfo } from '../utils/customModel';
 import { customSlicer, sliceCustomModel } from '../utils/customSlicing';
 import { formatBytes } from '../utils/format';
@@ -188,7 +191,8 @@ export function CustomPrintPage() {
   const { models, reset, settings, loadSettings } = useCustomPrint();
   useEstimates();
   const [step, setStep] = useState<Step>('files');
-  const [placed, setPlaced] = useState<Order | null>(null);
+  const { setLastOrder } = useLastOrder();
+  const [placed, setPlaced] = useState<PlacedOrder | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const firstRender = useRef(true);
   // The summary needs files; e.g. after starting over, show the first step.
@@ -243,7 +247,9 @@ export function CustomPrintPage() {
           onBack={() => setStep('files')}
           onPlaced={(order) => {
             setPlaced(order);
-            reset();
+            setLastOrder(toLastOrder(order));
+            // After a recovered earlier attempt the customer may still want what was changed since.
+            if (!order.changesIgnored) reset();
           }}
         />
       )}
@@ -370,13 +376,14 @@ function FilesStep({ headingRef, onContinue }: StepProps & { onContinue: () => v
 
 interface SummaryProps extends StepProps {
   onBack: () => void;
-  onPlaced: (order: Order) => void;
+  onPlaced: (order: PlacedOrder) => void;
 }
 
 function SummaryStep({ headingRef, onBack, onPlaced }: SummaryProps) {
   const { models, note, customer, settings, loadSettings, setCustomer, markUploaded, forgetUploads, handlingFee } = useCustomPrint();
   const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+  const [uncertain, setUncertain] = useState(false);
   const busy = progress !== null;
   const copies = totalCopies(models);
   const offer = settings.status === 'ready' ? settings.settings : null;
@@ -404,7 +411,8 @@ function SummaryStep({ headingRef, onBack, onPlaced }: SummaryProps) {
 
   async function send(uploads: CustomerUpload[]) {
     setProgress(t("Sending your request…"));
-    return api.createCustomOrder({
+    return placeOrder('upload', (checkoutKey) => api.createCustomOrder({
+      checkoutKey,
       customer: customerForSubmission(customer),
       files: uploads.map(({ fileId, uploadKey }, index) => {
         const model = models[index];
@@ -417,24 +425,33 @@ function SummaryStep({ headingRef, onBack, onPlaced }: SummaryProps) {
         };
       }),
       customerNote: note.trim() || undefined,
-    });
+    }));
   }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    /** Only sending the request can place an order; a failed upload can't. */
+    let sending = false;
+    const place = async (again: boolean) => {
+      sending = false;
+      const uploads = await uploadFiles(again);
+      sending = true;
+      return send(uploads);
+    };
     try {
-      let order: Order;
+      let order: PlacedOrder;
       try {
-        order = await send(await uploadFiles(false));
+        order = await place(false);
       } catch (err) {
         // 409: an earlier upload expired or was already used; send the files once more.
         if (!(err instanceof ApiError && err.status === 409)) throw err;
         forgetUploads();
-        order = await send(await uploadFiles(true));
+        order = await place(true);
       }
       onPlaced(order);
     } catch (err) {
+      setUncertain(sending && mayBePlaced(err));
       setError(err instanceof ApiError ? err : new ApiError(0, t("Could not send the print request.")));
       setProgress(null);
       // E.g. an option the shop withdrew meanwhile: show the current offer, where such choices fall back to defaults.
@@ -470,7 +487,7 @@ function SummaryStep({ headingRef, onBack, onPlaced }: SummaryProps) {
           </div>
         </fieldset>
 
-        {error && <ErrorBanner message={error.message} details={error.details} />}
+        {error && <ErrorBanner message={error.message} details={error.details} uncertain={uncertain} />}
         {progress && <p className="banner banner--info" role="status">{progress}</p>}
 
         <EstimateTotal models={models} settings={offer} handlingFee={handlingFee} />
@@ -643,7 +660,7 @@ function SlicingStatus({ model, options }: { model: DraftModel; options: ModelOp
   );
 }
 
-function RequestConfirmation({ order, headingRef, onNew }: StepProps & { order: Order; onNew: () => void }) {
+function RequestConfirmation({ order, headingRef, onNew }: StepProps & { order: PlacedOrder; onNew: () => void }) {
   return (
     <div className="card order-confirmation" role="status">
       <h1 ref={headingRef} tabIndex={-1}>{t("Thank you — we received your print request!")}</h1>
@@ -657,6 +674,7 @@ function RequestConfirmation({ order, headingRef, onNew }: StepProps & { order: 
       <p className="muted">
         {t("We'll review your models and contact you at {value0} with a price before anything is printed.", { value0: order.customer.email })}
       </p>
+      <OrderTracking order={order} />
       <div className="order-confirmation__actions">
         <button type="button" className="btn" onClick={onNew}>{t("Send another model")}</button>
         <Link to="/" className="btn btn--primary">{t("Continue shopping")}</Link>

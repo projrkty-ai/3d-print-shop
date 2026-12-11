@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../../api/client';
 import type { ProductPreview } from '../../components/ProductPreview';
 import { createSeedProducts } from '../../data/seedProducts';
-import type { CatalogModel, Order, OrderItem, PricingSettings, Printer, PrintJob, Product, ProjectProduct, UploadModel } from '../../types';
+import type { CatalogModel, Order, OrderItem, PricingSettings, PrinterWithModel, PrintJob, Product, AdminProjectProduct, UploadModel } from '../../types';
 import { readFileBytes } from '../../utils/files';
 import { AdminOrderPage } from './AdminOrderPage';
 import { AdminOrdersPage } from './AdminOrdersPage';
@@ -108,6 +108,8 @@ beforeEach(() => {
   root = createRoot(container);
   catalog.products = [];
   slices.length = 0;
+  // Every status change is confirmed.
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
   // Files download for their miniatures as soon as an order opens; by default they never arrive.
   vi.spyOn(api, 'downloadOrderFile').mockReturnValue(new Promise(() => undefined));
   // Project files are downloaded from their site only when needed; by default that never ends.
@@ -286,7 +288,7 @@ describe('order page, the same for every source', () => {
 
     vi.mocked(api.getLog).mockResolvedValue([sent]);
     await act(async () => save().click());
-    expect(update).toHaveBeenCalledWith('order-1', { status: 'quoted', adminNote: 'Needs supports', price: 24.5, notify: true });
+    expect(update).toHaveBeenCalledWith('order-1', { status: 'quoted', adminNote: 'Needs supports', revision: 0, price: 24.5, notify: true });
     expect(processing.querySelector('[role="status"]')?.textContent).toBe('Changes saved. Email sent to anna@example.com.');
     expect($('h1 .status-badge')?.textContent).toBe('Quoted');
     expect($('.order-price')?.textContent).toContain('$24.50Quoted by the shop.');
@@ -298,10 +300,18 @@ describe('order page, the same for every source', () => {
     await act(async () => type(price, ''));
     expect(processing.textContent).toContain('Set the price before marking the order as quoted.');
     expect(save().disabled).toBe(true);
+    // Going back is a correction, offered on request and only saved with a reason.
+    const statuses = () => [...processing.querySelector('select')!.options].map((option) => option.value);
+    expect(statuses()).not.toContain('received');
+    await act(async () => processing.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
     await act(async () => type(processing.querySelector<HTMLSelectElement>('select')!, 'received'));
     await act(async () => processing.querySelector<HTMLInputElement>('.status-email__notify input')!.click());
+    expect(save().disabled).toBe(true);
+    await act(async () => type(processing.querySelector<HTMLTextAreaElement>('textarea[name="reason"]')!, 'Quoted the wrong order'));
     await act(async () => button('Save changes', processing).click());
-    expect(update).toHaveBeenLastCalledWith('order-1', { status: 'received', adminNote: 'Needs supports', price: null, notify: false });
+    expect(update).toHaveBeenLastCalledWith('order-1', {
+      status: 'received', adminNote: 'Needs supports', revision: 0, price: null, correction: true, reason: 'Quoted the wrong order', notify: false,
+    });
   });
 
   it('shows a fixed price without a price field, and the statuses every order shares', async () => {
@@ -309,24 +319,28 @@ describe('order page, the same for every source', () => {
     const processing = $<HTMLElement>('.order-processing')!;
     expect(processing.querySelector('input[inputmode="decimal"]')).toBeNull();
     expect(processing.textContent).toContain('Price $17.60Fixed when the customer ordered; it cannot change.');
-    expect([...processing.querySelector<HTMLSelectElement>('select')!.options].map((option) => option.value))
-      .toEqual(['received', 'quoted', 'accepted', 'paid', 'queued', 'printing', 'done', 'shipped', 'delivered', 'rejected', 'cancelled']);
+    const statuses = () => [...processing.querySelector<HTMLSelectElement>('select')!.options].map((option) => option.value);
+    expect(statuses()).toEqual(['received', 'quoted', 'accepted', 'paid', 'rejected', 'cancelled']);
+    const correction = processing.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await act(async () => correction.click());
+    expect(statuses()).toEqual(['received', 'quoted', 'accepted', 'paid', 'queued', 'printing', 'done', 'shipped', 'delivered', 'rejected', 'cancelled']);
+    await act(async () => correction.click());
     const update = vi.spyOn(api, 'updateOrder').mockResolvedValue(podOrder({ status: 'paid' }));
     await act(async () => type(processing.querySelector<HTMLSelectElement>('select')!, 'paid'));
     await act(async () => processing.querySelector<HTMLInputElement>('.status-email__notify input')!.click());
     await act(async () => button('Save changes', processing).click());
-    expect(update).toHaveBeenCalledWith('pod-1', { status: 'paid', adminNote: '', notify: false });
+    expect(update).toHaveBeenCalledWith('pod-1', { status: 'paid', adminNote: '', revision: 0, notify: false });
   });
 
   it("puts the order in a printer's queue with its print time, previews the email with the estimate, and moves it", async () => {
     const printer = (id: string, name: string, length: number) => ({
       id, name, modelId: 'u1', model: { id: 'u1', name: 'Snapmaker U1' }, location: '', notes: '', createdAt: '', updatedAt: '',
       queue: { length, nextStart: '2026-11-10T15:00:00.000Z' },
-    }) as unknown as Printer;
+    }) as unknown as PrinterWithModel;
     const printers = vi.spyOn(api, 'listPrinters').mockResolvedValue([printer('p1', 'U1-01', 2), printer('p2', 'U1-02', 0)]);
     const job: PrintJob = {
       printerId: 'p1', printerName: 'U1-01', queuedAt: '2026-11-10T10:00:00.000Z', printMinutes: 150, startedAt: null,
-      estimatedStart: '2026-11-10T15:00:00.000Z', previousStatus: 'received',
+      estimatedStart: '2026-11-10T15:00:00.000Z', previousStatus: 'paid',
     };
     const update = vi.spyOn(api, 'updateOrder').mockImplementation(async (_id, { queue }) =>
       podOrder({ status: 'queued', printJob: { ...job, printerId: queue!.printerId, printerName: queue!.printerId === 'p1' ? 'U1-01' : 'U1-02' } }));
@@ -334,7 +348,7 @@ describe('order page, the same for every source', () => {
       to: 'anna@example.com', template: 'queued', subject: 'In the print queue', body: input.queue ? 'Printing starts around Nov 10' : 'Printing starts around ',
       required: ['orderNumber', 'printStart', 'printDuration'], missing: input.queue ? [] : ['printStart', 'printDuration'],
     }));
-    await openOrder(podOrder());
+    await openOrder(podOrder({ status: 'paid' }));
     const processing = $<HTMLElement>('.order-processing')!;
     const save = () => [...processing.querySelectorAll('button')].find((b) => /^Save/.test(b.textContent!))!;
     expect(printers).not.toHaveBeenCalled();
@@ -361,7 +375,7 @@ describe('order page, the same for every source', () => {
     expect(preview).toHaveBeenLastCalledWith('pod-1', { status: 'queued', note: '', price: 17.6, queue: { printerId: 'p1', printMinutes: 150 } });
     expect($('.email-preview', processing)?.textContent).toContain('Printing starts around Nov 10');
     await act(async () => save().click());
-    expect(update).toHaveBeenCalledWith('pod-1', { status: 'queued', adminNote: '', queue: { printerId: 'p1', printMinutes: 150 }, notify: true });
+    expect(update).toHaveBeenCalledWith('pod-1', { status: 'queued', adminNote: '', revision: 0, queue: { printerId: 'p1', printMinutes: 150 }, notify: true });
 
     // The order page shows where it prints.
     const card = $<HTMLElement>('.order-print-job')!;
@@ -376,7 +390,7 @@ describe('order page, the same for every source', () => {
     await until(() => !save().disabled, 'the preview of the move');
     expect(save().textContent).toBe('Save and send email');
     await act(async () => save().click());
-    expect(update).toHaveBeenLastCalledWith('pod-1', { status: 'queued', adminNote: '', queue: { printerId: 'p2', printMinutes: 150 }, notify: true });
+    expect(update).toHaveBeenLastCalledWith('pod-1', { status: 'queued', adminNote: '', revision: 0, queue: { printerId: 'p2', printMinutes: 150 }, notify: true });
   });
 
   it('deletes an order after confirmation and returns to the list', async () => {
@@ -518,7 +532,7 @@ describe("the customer's own models", () => {
     await act(async () => button('Save measurements', card()).click());
     expect(review).toHaveBeenCalledWith('order-1', 0, {
       printMinutes: 75, filaments: [{ key: 'model', grams: 25 }], sliced: { printMinutes: 70, filaments: [{ key: 'model', grams: 22 }], slicedAt: expect.any(String) },
-    });
+    }, 0);
     expect(container.textContent).toContain("Price from the shop's measurements: $16.50");
     expect(card().textContent).toContain('$5.75 a copy');
     await act(async () => button('Use the measured price').click());
@@ -631,7 +645,7 @@ describe('external projects', () => {
     expect(byLabel<HTMLSelectElement>('Material 1').value).toBe('PLA');
     await act(async () => type(byLabel<HTMLSelectElement>('Material 1'), 'PETG'));
     await act(async () => button('Save measurements', card('planter.stl')).click());
-    expect(save).toHaveBeenLastCalledWith('po-1', 0, expect.objectContaining({ printMinutes: 70, filaments: [{ key: 'PETG', grams: 22 }] }));
+    expect(save).toHaveBeenLastCalledWith('po-1', 0, expect.objectContaining({ printMinutes: 70, filaments: [{ key: 'PETG', grams: 22 }] }), 0);
 
     // A file the site doesn't deliver can still be chosen by hand.
     await act(async () => button('Slice', card('saucer.stl')).click());
@@ -649,10 +663,10 @@ describe('external projects', () => {
     // 40 min ($2.00) + 30 g PLA ($0.60) + 5 g PETG ($0.15)
     expect(card('saucer.stl').textContent).toContain('$2.75 a copy');
     await act(async () => button('Save measurements', card('saucer.stl')).click());
-    expect(save).toHaveBeenLastCalledWith('po-1', 1, { printMinutes: 40, filaments: [{ key: 'PLA', grams: 30 }, { key: 'PETG', grams: 5 }] });
+    expect(save).toHaveBeenLastCalledWith('po-1', 1, { printMinutes: 40, filaments: [{ key: 'PLA', grams: 30 }, { key: 'PETG', grams: 5 }] }, 0);
     expect(container.textContent).toContain("Price from the shop's measurements: $19.40");
 
-    const created = { id: 'pp-1', title: 'Planter kit', pricing: { total: 19.4 } } as unknown as ProjectProduct;
+    const created = { id: 'pp-1', title: 'Planter kit', pricing: { total: 19.4 } } as unknown as AdminProjectProduct;
     const create = vi.spyOn(api, 'createProjectProduct').mockResolvedValue(created);
     const title = [...container.querySelectorAll('label')].find((l) => l.querySelector('span')?.textContent === 'Title')!.querySelector('input')!;
     expect(title.value).toBe('Self-watering planter');
@@ -668,7 +682,7 @@ describe('Print on Demand and catalog orders', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(STL, { headers: { 'Content-Type': 'application/octet-stream' } })));
     const product = vi.spyOn(api, 'getProjectProduct').mockResolvedValue({
       id: 'pp-1', mesh: { url: '/api/model-files/cccccccccccccccccccccccc', fileName: 'planter.3mf', selectedPlates: [1, 2] },
-    } as unknown as ProjectProduct);
+    } as unknown as AdminProjectProduct);
     await openOrder(podOrder());
     expect($('.banner--info')?.textContent).toContain('Ordered from the Print on Demand product Planter kit (2 × $6.55 set price');
     expect(container.textContent).toContain('Scale of the whole set: 120%');
@@ -694,7 +708,7 @@ describe('Print on Demand and catalog orders', () => {
 
   it('slices every model of a Print on Demand set without a print file, with its copies per set and scale', async () => {
     serveFiles();
-    vi.spyOn(api, 'getProjectProduct').mockResolvedValue({ id: 'pp-1', mesh: null } as unknown as ProjectProduct);
+    vi.spyOn(api, 'getProjectProduct').mockResolvedValue({ id: 'pp-1', mesh: null } as unknown as AdminProjectProduct);
     const set = podOrder();
     const pod = set.items[0].model as Extract<OrderItem['model'], { source: 'printOnDemand' }>;
     const shown = podOrder({
@@ -740,7 +754,7 @@ describe('Print on Demand and catalog orders', () => {
       items: [{
         model: {
           source: 'catalog', productId: 'vase', productName: 'Vase', sizeLabel: '150 × 150 × 150 mm', colorName: 'White', colorHex: '#ffffff',
-          customization: { colorId: 'white', partColors: {}, engravingText: '', engravingFont: 'Arial', engravingColorId: null, textureDataUrl: null, dimensions: { widthMm: 150, depthMm: 150, heightMm: 150 } },
+          customization: { colorId: 'white', partColors: {}, engravingText: '', engravingFont: 'Arial', engravingColorId: null, textureDataUrl: null, plates: {}, dimensions: { widthMm: 150, depthMm: 150, heightMm: 150 } },
           printVariant: variant, priceLines: [],
         },
         quantity: 1, unitPrice: 20, lineTotal: 20,

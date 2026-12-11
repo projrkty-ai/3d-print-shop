@@ -7,9 +7,10 @@ This file applies to the whole customer frontend. Start with [README.md](README.
 
 - Standalone Node 22+ tooling; React 19, TypeScript, Vite, React Router, Three.js,
   React Three Fiber and drei. This is a client-rendered SPA, not Next.js or an RSC app.
-- Own all source, types, utilities, fixtures, dependencies and tests locally. Do not
-  import backend/admin source, create shared packages/workspaces/symlinks or require a
-  parent npm project. Similar domain code in other applications is intentionally independent.
+- Shared domain and browser source lives in `../shared/`; keep application-specific
+  source, fixtures, dependencies and tests local. Do not import backend/admin source
+  or require a parent npm project. Shared browser code uses the `@app` alias for
+  application-specific services and localization.
 - Integrate only over HTTP/JSON. Coordinate contract changes explicitly; do not assume
   changing a local interface changes the server. Backend validation/pricing is authoritative.
 - Never introduce admin routes, admin token storage/headers or product/order-management
@@ -21,7 +22,7 @@ Run commands from this application directory.
 
 | Purpose | Command |
 |---|---|
-| Install from lockfile when needed | `npm ci` |
+| Install from lockfile when needed | `npm ci --workspaces=false` |
 | Development (port 5173) | `npm run dev` |
 | Customer state/appearance regression tests | `npm test -- src/pages/ProductPage.test.tsx` |
 | App boundaries and asset resolution | `npm test -- src/App.test.tsx src/api/urls.test.ts` |
@@ -40,7 +41,7 @@ Do not rewrite product URLs in persistence just to fix hosting. `VITE_*` values 
 public build-time data; never put secrets in them. Deployment needs SPA route fallback.
 
 `VITE_APP_LANGUAGE=pl|en` selects static copy and number/plural formatting at build time;
-the supplied `.env` selects Polish. Use the local typed `t()` helper and `src/i18n/pl.json`
+the default is English. Use the local typed `t()` helper and `src/i18n/pl.json`
 for all static UI, validation and accessible labels. Preserve placeholders, identifiers,
 currency and actual catalog/customer content. Never translate by mutating the rendered DOM.
 Tests pin English; maintain dedicated Polish coverage when adding messages.
@@ -54,6 +55,7 @@ Tests pin English; maintain dedicated Polish coverage when adding messages.
 | Configurator orchestration | [src/pages/ProductPage.tsx](src/pages/ProductPage.tsx) |
 | Reusable appearance and size controls | [src/components/customization/](src/components/customization/) |
 | Rich descriptions, safe embeds and carousel | [src/components/ProductDescription.tsx](src/components/ProductDescription.tsx), [src/utils/productDescription.ts](src/utils/productDescription.ts) |
+| Own models, projects and Print on Demand | [src/pages/CustomPrintPage.tsx](src/pages/CustomPrintPage.tsx), [src/components/ProjectOrderPanel.tsx](src/components/ProjectOrderPanel.tsx), [src/pages/ReadyToPrintPage.tsx](src/pages/ReadyToPrintPage.tsx) |
 | Products and cart state | [src/store/ProductsContext.tsx](src/store/ProductsContext.tsx), [src/store/CartContext.tsx](src/store/CartContext.tsx) |
 | Versioned drafts and browser persistence | [src/store/useProductDraft.ts](src/store/useProductDraft.ts), [src/store/usePersistentState.ts](src/store/usePersistentState.ts) |
 | HTTP requests and asset origins | [src/api/](src/api/) |
@@ -63,15 +65,24 @@ Tests pin English; maintain dedicated Polish coverage when adding messages.
 
 Fixtures and seed data support tests; runtime products and model files come from the API.
 
-Keep `/print-your-model`, `/search` and Print on Demand alongside the catalog and cart,
-including legacy ready-to-print redirects. Catalog, upload, external-project and
-Print on Demand submissions use the unified order contract while retaining their
-source-specific drafts and models. Custom uploads use `CustomPrintContext` and browser
-slicing with offered profiles; estimates are not authoritative quotes.
-Shared customer inputs accept functional updates; adapt value-based callbacks at
-project dialogs rather than dropping either flow.
-The browser slicer is a vendored local copy refreshed by `npm run sync-frontend` in
-`../slicer`; never edit generated engine modules or import sibling source.
+Keep `/print-your-model`, `/search`, `/popular` and Print on Demand alongside the catalog and cart,
+including the legacy ready-to-print redirect. Catalog, upload, external-project and
+Print on Demand submissions use the unified order contract (`POST /orders` with `source`) while
+retaining their source-specific drafts and models. Custom uploads use `CustomPrintContext` and
+browser slicing with offered profiles; estimates are not authoritative quotes. Search types live in
+[src/modelSearch.ts](src/modelSearch.ts).
+
+Place every order through `placeOrder` in [src/store/checkoutKey.ts](src/store/checkoutKey.ts) with
+its own scope, store it with `setLastOrder(toLastOrder(order))` and show `OrderTracking` in its
+confirmation. An order's prices can be null until the shop has quoted it; never show them as 0.
+
+The slicing engine in `src/slicer/engine` is generated by `npm run sync-frontend` in `../slicer`;
+never edit it. The worker and its client are shared, in `../shared/frontend/slicer`.
+
+Code used by both frontends belongs in `../shared/frontend`, with one-line re-exports here.
+It may call `t("…")` for plain text; messages with parameters go through the local
+`src/utils/sharedMessages.ts` and `src/utils/meshMessages.ts`, whose signatures both
+applications must keep equal.
 
 ## Customer behavior to preserve
 
@@ -89,16 +100,20 @@ The browser slicer is a vendored local copy refreshed by `npm run sync-frontend`
 - A product can be a complete set of selected 3MF plates. Each plate has its own filament/
   part colors, text, font, lettering color and texture; dimensions and scale are shared.
   Do not price or order the currently viewed plate in isolation.
-- Keep legacy single-plate selection and root appearance fallback for older carts.
-  Use `includedProductPlates`, `plateParts`, `customizationSurfaces` and normalization
-  rather than duplicating rules in components.
+- Use `includedProductPlates`, `plateParts`, `customizationSurfaces` and normalization
+  rather than duplicating plate rules in components.
 - Size editing is proportional to original dimensions, rounded to 0.1 mm, with 5-270 mm
-  bounds. Three.js order is width/height/depth, not width/depth/height. Invalid or empty
+  bounds or the shop's narrower scaling range. Three.js order is width/height/depth, not width/depth/height. Invalid or empty
   numeric fields remain editable: show errors, stabilize only the preview, and block
   ordering instead of silently clamping the customer's stored input.
 - Display pricing must retain set-level fixed/engraving/colored-engraving/texture fees
   and once-per-filament surcharges. Checkout can return recalculated prices; keep its
   price-change explanation. There is no online payment flow to claim as completed.
+- Every surface's `textureId`, `extrudedText`, `extrudedSizeMm` and `variantId` must survive drafts,
+  history, cart, sharing, saved configurations and reorders; plate copy excludes the variant.
+- Show the handling fee separately in cart, price review, confirmation and tracking; it is
+  charged once per order and already part of `total`.
+- Background product refreshes must not unmount an open configuration or checkout form.
 - Sliced products select a print variant per plate and interpolate measurements within
   administrator-defined scaling bounds. Unsliced products preserve legacy pricing.
   Retain variant choices through drafts/cart normalization and validate unavailable
@@ -106,6 +121,8 @@ The browser slicer is a vendored local copy refreshed by `npm run sync-frontend`
 - Drafts use `printforge.productDraft:<id>`, version 1; cart uses `printforge.cart`.
   Preserve state per product across navigation, reload and adding to cart, including
   quantity and every plate's texture. Never restore the transient "added" success message.
+- The last placed order's tracking code stays in `sessionStorage` (`printforge.lastOrder`) until
+  the customer confirms saving it; never move it to `localStorage`.
 - Validate persisted data, normalize obsolete product choices, and preserve invalid text
   for correction. Cleared dimensions are `NaN` in memory and `null` in saved JSON; maintain
   that round trip. Evolve draft formats with explicit migration/version handling.
@@ -115,7 +132,7 @@ The browser slicer is a vendored local copy refreshed by `npm run sync-frontend`
   so a finished upload cannot overwrite more recent text/color edits.
 - Decoration placement is administrator-owned: consume root/per-plate layouts, do not
   offer overrides or make client layout authoritative. Missing settings preserve centered
-  lettering and repeated texture.
+  lettering and one picture on the front.
 
 ## 3D and UI constraints
 

@@ -1,16 +1,16 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api/client';
-import { MAX_QUANTITY } from '../config';
+import { LOCALE, MAX_QUANTITY } from '../config';
 import { t } from '../i18n';
 import {
-  PROJECT_MATERIALS, type Customer, type FilamentChoice, type ProjectMaterial, type Order, type ReadyPrintChoice, type ReadyPrintOptions,
+  PROJECT_MATERIALS, type Customer, type FilamentChoice, type PlacedOrder, type ProjectMaterial, type ReadyPrintChoice, type ReadyPrintOptions,
   type ReadyProduct, type ReadyQuote,
 } from '../types';
-import { LOCALE } from '../config';
+import { mayBePlaced, placeOrder } from '../store/checkoutKey';
 import { formatDimensions } from '../utils/sizing';
 import { COLOR_MAX_LENGTH } from '../utils/projectOrderDraft';
 import { formatPrice } from '../utils/pricing';
-import { CustomerFields, customerForApi, Field } from './CustomerFields';
+import { CustomerFields, customerForSubmission, ErrorBanner, Field } from './CustomerFields';
 import { Dialog } from './Dialog';
 import { MODEL_SOURCE_LABELS } from './ModelSearchCard';
 import { formatFileSize } from './ProjectOrderDialog';
@@ -128,7 +128,7 @@ interface Props {
   customer: Customer;
   onCustomerChange: (customer: Customer) => void;
   onClose: () => void;
-  onPlaced: (order: Order) => void;
+  onPlaced: (order: PlacedOrder) => void;
 }
 
 /**
@@ -145,6 +145,7 @@ export function ReadyProductDialog({ product, customer, onCustomerChange, onClos
   const [choices, setChoices] = useState<FilamentChoice[][]>(() => offeredChoices(product));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
+  const [uncertain, setUncertain] = useState(false);
   const { project, printOptions } = product;
   // Sliced products: the customer picks print variants and a scale; materials follow the variants.
   const [print, setPrint] = useState<ReadyPrintChoice | null>(() => (printOptions ? defaultChoice(printOptions) : null));
@@ -164,8 +165,9 @@ export function ReadyProductDialog({ product, customer, onCustomerChange, onClos
     setSubmitting(true);
     setError(null);
     try {
-      onPlaced(await api.orderReadyProduct(product.id, {
-        customer: customerForApi(customer),
+      onPlaced(await placeOrder(`printOnDemand:${product.id}`, (checkoutKey) => api.orderReadyProduct(product.id, {
+        checkoutKey,
+        customer: customerForSubmission(customer),
         sets,
         notes: notes.trim(),
         items: product.items.map((item, i) => ({
@@ -173,8 +175,9 @@ export function ReadyProductDialog({ product, customer, onCustomerChange, onClos
           filaments: choices[i].map((filament) => ({ material: filament.material, color: filament.color.trim() })),
         })),
         ...(print && { print }),
-      }));
+      })));
     } catch (err) {
+      setUncertain(mayBePlaced(err));
       setError(err instanceof ApiError ? err : new ApiError(0, t('Could not send the order.')));
       setSubmitting(false);
     }
@@ -277,16 +280,11 @@ export function ReadyProductDialog({ product, customer, onCustomerChange, onClos
         <section className="project-dialog__section">
           <h3>{t('Contact and delivery')}</h3>
           <div className="checkout__grid">
-            <CustomerFields customer={customer} onChange={(update) => onCustomerChange(update(customer))} />
+            <CustomerFields customer={customer} disabled={submitting} onChange={(update) => onCustomerChange(update(customer))} />
           </div>
         </section>
 
-        {error && (
-          <div className="banner banner--error" role="alert">
-            <strong>{error.message}</strong>
-            {error.details.length > 0 && <ul>{error.details.map((d) => <li key={d}>{d}</li>)}</ul>}
-          </div>
-        )}
+        {error && <ErrorBanner message={error.message} details={error.details} uncertain={uncertain} />}
         <p className="muted">
           {needsQuote
             ? t('No payment is taken now — we review every request and email you a quote.')

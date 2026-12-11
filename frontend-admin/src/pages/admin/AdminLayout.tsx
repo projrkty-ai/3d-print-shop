@@ -9,12 +9,8 @@ export function AdminLayout() {
   const { pathname } = useLocation();
   if (!isAdmin) return <AdminSignIn />;
 
-  const section = pathname.startsWith('/admin/orders') ? 'orders'
-    : pathname.startsWith('/admin/email-templates') ? 'email-templates'
-          : pathname.startsWith('/admin/print-on-demand') ? 'print-on-demand'
-            : pathname.startsWith('/admin/pricing') ? 'pricing'
-              : pathname.startsWith('/admin/slicer') ? 'slicer'
-                : pathname.startsWith('/admin/printers') || pathname.startsWith('/admin/printer-models') ? 'printers' : 'products';
+  const section = (['orders', 'email-templates', 'print-on-demand', 'reports', 'reviews', 'media', 'pricing', 'slicer'] as const).find((name) => pathname.startsWith(`/admin/${name}`))
+    ?? (pathname.startsWith('/admin/printer') ? 'printers' : 'products');
   const tab = (name: typeof section) => ({
     className: section === name ? 'is-active' : '',
     'aria-current': section === name ? ('page' as const) : undefined,
@@ -26,6 +22,9 @@ export function AdminLayout() {
         <Link to="/admin/orders" {...tab('orders')}>{t("Orders")}</Link>
         <Link to="/admin/email-templates" {...tab('email-templates')}>{t("Email templates")}</Link>
         <Link to="/admin/print-on-demand" {...tab('print-on-demand')}>{t("Print on Demand")}</Link>
+        <Link to="/admin/reports" {...tab('reports')}>{t("Reports")}</Link>
+        <Link to="/admin/reviews" {...tab('reviews')}>{t("Reviews")}</Link>
+        <Link to="/admin/media" {...tab('media')}>{t("Media")}</Link>
         <Link to="/admin/pricing" {...tab('pricing')}>{t("Pricing")}</Link>
         <Link to="/admin/slicer" {...tab('slicer')}>{t("Slicer test")}</Link>
         <Link to="/admin/printers" {...tab('printers')}>{t("Printers")}</Link>

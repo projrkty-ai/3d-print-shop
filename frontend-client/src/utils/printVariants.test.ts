@@ -1,20 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { createSeedProducts } from '../data/seedProducts';
-import type { Customization, PlateSlicing, Product } from '../types';
+import { publishedSlicing, testVariant } from '../testing';
+import type { Customization, Product } from '../types';
 import { defaultCustomization, normalizeCustomization } from './customization';
 import { summarizeConfiguration } from './orderLines';
 import { calculatePrice, sizePrice, startingPrice } from './pricing';
 import { chosenVariant, usesVariantPricing, variantPriceKey } from './printVariants';
 import { scaleDimensions } from './sizing';
 
-const variant = (id: string, label = `Variant ${id}`) => ({ id, label, nozzleMm: 0.4, layerHeightMm: 0.2, material: 'PLA' as const, enabled: true });
+const variant = testVariant;
 
 /** A product as the API sends it to customers: offered variants and their original-size prices, no measurements. */
-function published(plates: PlateSlicing[], prices: Record<string, number>): Product {
+function published(plates: Parameters<typeof publishedSlicing>[1], prices: Record<string, number>): Product {
   const product = createSeedProducts().find((p) => p.id === 'star-vase-set')!;
   return {
     ...product,
-    slicing: plates,
+    scaling: undefined,
+    slicing: publishedSlicing(product, plates),
     catalogPricing: {
       ratesPerCm3: { PLA: 0.2145, PETG: 0.2184, ABS: 0.2158, ASA: 0.2236, TPU: 0.234, resin: 0.312 }, handlingFee: 5, updatedAt: null,
       variantPrices: prices,

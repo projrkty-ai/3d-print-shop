@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { polishText } from './i18nText';
 import { en as zodEnglish, pl as zodPolish } from 'zod/locales';
 
 export function parseLanguage(value: string | undefined): 'en' | 'pl' {
@@ -12,10 +13,23 @@ export const locale = language === 'pl' ? 'pl-PL' : 'en-US';
 z.config(language === 'pl' ? zodPolish() : zodEnglish());
 
 const en = {
+  priceReviewRequired: () => 'Review the current checkout prices before placing the order.',
+  priceReviewChanged: () => 'Prices or product revisions changed. Review a new checkout preview before placing the order.',
   invalidRequest: () => 'Invalid request.',
   tooLarge: () => 'Request body is too large.',
   invalidJson: () => 'Request body is not valid JSON.',
+  modelMissing: (name: string) => `Model for ${name} is missing. Ask the shop to upload it again.`,
+  shopTextureMissing: (texture: string, product: string) => `The picture of the shop texture ${texture} (${product}) is missing. Ask the shop to upload it again.`,
+  modelNotPinnable: (name: string) => `Model for ${name} cannot be pinned. Upload it to the shop before ordering; remote assets are not fetched.`,
   internalError: () => 'Something went wrong on our side.',
+  tooManyRequests: () => 'Too many requests.',
+  invalidPrice: () => 'The configured price is invalid.',
+  invalidProductCursor: () => 'Invalid product cursor.',
+  invalidOrderCursor: () => 'Invalid order cursor.',
+  mediaReferenced: () => 'Media file is still referenced.',
+  duplicateReview: () => 'A review for this order and product already exists.',
+  invalidDateRange: () => 'Start date must not be after end date.',
+  sharedTooLarge: () => 'Shared configuration is too large.',
   adminRequired: () => 'Admin access required.',
   originForbidden: () => 'This frontend origin is not allowed.',
   endpointNotFound: () => 'Endpoint not found.',
@@ -45,6 +59,9 @@ const en = {
   email: () => 'Enter a valid email address.',
   emptyOrder: () => 'The order has no items.',
   emptyUpdate: () => 'Nothing to update.',
+  trackingUrl: () => 'Enter a valid HTTPS tracking URL without credentials.',
+  postalCountry: () => 'Invalid postal code for country.',
+  phone: () => 'Invalid phone number.',
   searchQuery: (min: number, max: number) => `Enter ${min} to ${max} characters to search for models.`,
   searchCursor: () => 'These search results can no longer be continued. Please search again.',
   projectUrl: () => 'Enter a link to a model page on Thingiverse, Printables or MakerWorld.',
@@ -78,6 +95,11 @@ const en = {
   modelVolume: () => 'Model volume must be greater than 0 cm³.',
   excessiveVolume: (volume: number, box: string) => `Model volume (${volume} cm³) can't exceed its bounding box (${box} cm³). Check that it's in cm³, not mm³.`,
   addColor: () => 'Add at least one color.',
+  duplicateColorIds: () => 'Color IDs must be unique.',
+  duplicatePlateIds: () => 'Plate IDs must be unique.',
+  duplicatePartKeys: () => 'Color part keys must be unique within each surface.',
+  negativeConfigurationPrice: () => 'Color discounts must not make a configuration price negative.',
+  invalidPlateMeasurements: () => 'Selected plate measurements must have positive dimensions, fit the printer, and have a valid solid volume.',
   colorName: (number: number) => `Color #${number} needs a name.`,
   colorHex: (name: string, hex: string) => `Color ${name}: "${hex}" is not a valid hex color.`,
   colorPrice: (name: string) => `Color ${name}: price change must be a number.`,
@@ -222,6 +244,7 @@ const en = {
   emlDuplicate: () => 'This email is already in the log book.',
   logEntryNotFound: () => 'Log entry not found.',
   slicingNeedsModel: () => 'Print variants need a 3D model file.',
+  slicingTemplate: () => 'Parametric templates are priced by volume and cannot have print variants.',
   wholeModel: () => 'Model',
   slicingPlate: () => 'Print variants refer to a plate that is not in the model file.',
   slicingDuplicatePlate: (plate: string) => `${plate}: print variants are defined twice.`,
@@ -277,10 +300,23 @@ const en = {
 
 type Catalog = { [K in keyof typeof en]: (...args: Parameters<typeof en[K]>) => string };
 const pl: Catalog = {
+  priceReviewRequired: () => 'Sprawdź aktualne ceny przed złożeniem zamówienia.',
+  priceReviewChanged: () => 'Ceny lub wersje produktów uległy zmianie. Sprawdź nową wycenę przed złożeniem zamówienia.',
   invalidRequest: () => 'Nieprawidłowe żądanie.',
   tooLarge: () => 'Treść żądania jest zbyt duża.',
   invalidJson: () => 'Treść żądania nie jest poprawnym JSON-em.',
+  modelMissing: (name) => `Brakuje modelu produktu ${name}. Poproś sklep o ponowne przesłanie pliku.`,
+  shopTextureMissing: (texture, product) => `Brakuje obrazu tekstury sklepu ${texture} (${product}). Poproś sklep o ponowne przesłanie pliku.`,
+  modelNotPinnable: (name) => `Nie można zapisać modelu produktu ${name}. Przed zamówieniem trzeba przesłać go do sklepu; zdalne pliki nie są pobierane.`,
   internalError: () => 'Wystąpił błąd po naszej stronie.',
+  tooManyRequests: () => 'Zbyt wiele żądań.',
+  invalidPrice: () => 'Cena konfiguracji jest nieprawidłowa.',
+  invalidProductCursor: () => 'Nieprawidłowy kursor produktów.',
+  invalidOrderCursor: () => 'Nieprawidłowy kursor zamówień.',
+  mediaReferenced: () => 'Plik multimedialny jest nadal używany.',
+  duplicateReview: () => 'Opinia o tym produkcie i zamówieniu już istnieje.',
+  invalidDateRange: () => 'Data początkowa nie może być późniejsza niż końcowa.',
+  sharedTooLarge: () => 'Udostępniana konfiguracja jest zbyt duża.',
   adminRequired: () => 'Wymagany jest dostęp administratora.',
   originForbidden: () => 'Ten adres aplikacji nie jest dozwolony.',
   endpointNotFound: () => 'Nie znaleziono punktu końcowego.',
@@ -329,6 +365,9 @@ const pl: Catalog = {
   productChoices: () => 'Wybierz materiały i kolory dokładnie dla modeli i filamentów produktu.',
   priceFixed: () => 'To zamówienie złożono po stałej cenie, której nie można zmienić. Wyceniać można tylko zamówienia wymagające wyceny.',
   emptyUpdate: () => 'Brak zmian do zapisania.',
+  trackingUrl: () => 'Podaj poprawny adres HTTPS śledzenia bez danych logowania.',
+  postalCountry: () => 'Nieprawidłowy kod pocztowy dla wybranego kraju.',
+  phone: () => 'Nieprawidłowy numer telefonu.',
   width: () => 'Szerokość',
   depth: () => 'Głębokość',
   height: () => 'Wysokość',
@@ -343,6 +382,11 @@ const pl: Catalog = {
   modelVolume: () => 'Objętość modelu musi być większa niż 0 cm³.',
   excessiveVolume: (volume, box) => `Objętość modelu (${volume} cm³) nie może przekraczać objętości bryły ograniczającej (${box} cm³). Sprawdź, czy podano cm³, a nie mm³.`,
   addColor: () => 'Dodaj co najmniej jeden kolor.',
+  duplicateColorIds: () => 'Identyfikatory kolorów nie mogą się powtarzać.',
+  duplicatePlateIds: () => 'Identyfikatory płyt nie mogą się powtarzać.',
+  duplicatePartKeys: () => 'Klucze części kolorystycznych nie mogą się powtarzać na tej samej powierzchni.',
+  negativeConfigurationPrice: () => 'Rabaty na kolory nie mogą powodować ujemnej ceny konfiguracji.',
+  invalidPlateMeasurements: () => 'Wymiary wybranych płyt muszą być dodatnie, mieścić się w drukarce i mieć prawidłową objętość bryły.',
   colorName: (number) => `Kolor nr ${number} wymaga nazwy.`,
   colorHex: (name, hex) => `Kolor ${name}: „${hex}” nie jest prawidłowym kolorem szesnastkowym.`,
   colorPrice: (name) => `Kolor ${name}: zmiana ceny musi być liczbą.`,
@@ -485,6 +529,7 @@ const pl: Catalog = {
   emlDuplicate: () => 'Ten e-mail jest już w dzienniku.',
   logEntryNotFound: () => 'Nie znaleziono wpisu w dzienniku.',
   slicingNeedsModel: () => 'Warianty wydruku wymagają pliku modelu 3D.',
+  slicingTemplate: () => 'Szablony parametryczne są wyceniane według objętości i nie mogą mieć wariantów wydruku.',
   wholeModel: () => 'Model',
   slicingPlate: () => 'Warianty wydruku odnoszą się do płyty, której nie ma w pliku modelu.',
   slicingDuplicatePlate: (plate) => `${plate}: warianty wydruku zdefiniowano dwukrotnie.`,
@@ -543,4 +588,9 @@ const catalog: Catalog = language === 'pl' ? pl : en;
 export function t<K extends keyof Catalog>(key: K, ...args: Parameters<Catalog[K]>): string {
   const translate = catalog[key] as (...values: Parameters<Catalog[K]>) => string;
   return translate(...args);
+}
+
+/** Translates a fixed message by its English text; `t` is for messages with parameters. */
+export function tText(message: keyof typeof polishText): string {
+  return language === 'pl' ? polishText[message] : message;
 }

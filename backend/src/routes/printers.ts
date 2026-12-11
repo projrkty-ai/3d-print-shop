@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import type { AdminAuth } from '../auth';
+import { withOrderMutation } from '../catalogMutation';
 import { normalizePrinterInput, validatePrinter } from '../domain/printers';
 import type { Printer, PrinterModel, PrinterQueue, PrinterQueueSummary, PrinterWithModel } from '../domain/types';
 import { HttpError, notFound } from '../http';
@@ -90,10 +91,13 @@ export function printersRouter(db: Storage, { requireAdmin }: AdminAuth) {
 
   /** A printer with orders in its queue is kept until they are taken out or moved. */
   router.delete('/:id', async (req, res) => {
-    const printer = await find(req.params.id);
-    const queued = await queuedOrders(db, printer.id);
-    if (queued.length > 0) throw new HttpError(409, t('printerHasQueue', queued.length), queued.map((order) => order.number));
-    if (!(await db.printers.delete(printer.id))) throw notFound('Printer');
+    // No order may join the queue between the check and the deletion.
+    await withOrderMutation(db, async () => {
+      const printer = await find(req.params.id);
+      const queued = await queuedOrders(db, printer.id);
+      if (queued.length > 0) throw new HttpError(409, t('printerHasQueue', queued.length), queued.map((order) => order.number));
+      if (!(await db.printers.delete(printer.id))) throw notFound('Printer');
+    });
     res.status(204).end();
   });
 

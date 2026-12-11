@@ -4,18 +4,17 @@ import { api, ApiError, loadModelBuffer } from '../../api/client';
 import { createSlicerClient, SliceCancelledError, type SlicerClient } from '../../slicer/client';
 import { useProducts } from '../../store/ProductsContext';
 import {
-  PRINT_MATERIALS, type CatalogModel, type FilamentChoice, type ItemModel, type MeasurementsInput, type Order, type OrderItem, type PricingSettings,
+  PRINT_MATERIALS, type CatalogModel, type FilamentChoice, type MeasurementsInput, type Order, type OrderItem, type PricingSettings,
   type PrintVariantSummary, type ProjectFile, type ProjectProduct, type SlicerPresets,
 } from '../../types';
 import { measurementsByMaterial, measurementsByParts, sliceRuns, type SlicedCopy, type SliceRun } from '../../utils/customSlicing';
 import { copyPrice, filamentSlots, measuredByParts, type FilamentSlot } from '../../utils/orderPricing';
-import type { ModelPart, UploadFile } from '../../utils/printEstimate';
+import type { ModelPart } from '../../utils/modelParts';
+import type { UploadFile } from '../../utils/printEstimate';
 import { readFileBytes } from '../../utils/files';
 import { formatPrice } from '../../utils/pricing';
-import { formatDuration } from '../../utils/projectPricing';
 import { presetMaterial, slicerCatalog } from '../../utils/printVariantMatrix';
-import { formatDateTime, SOURCE_LABELS } from './orderDisplay';
-import { durationUnits } from './PricingBreakdown';
+import { formatDateTime, formatDuration, itemLabel, SOURCE_LABELS } from './orderDisplay';
 import type { CustomerModel } from './useCustomerModels';
 import type { ProjectFiles } from './useProjectFiles';
 
@@ -37,7 +36,7 @@ interface Props {
   createClient?: () => SlicerClient;
 }
 
-const minutesText = (minutes: number) => formatDuration(Math.round(minutes), durationUnits());
+const minutesText = (minutes: number) => formatDuration(Math.round(minutes));
 const gramsText = (grams: number) => `${formatNumber(grams, { maximumFractionDigits: 2 })} g`;
 
 /**
@@ -73,16 +72,6 @@ export function OrderMeasurements({ order, pricing, modelOf, fileUrl, projectFil
       </p>
     </section>
   );
-}
-
-/** Name of an item in the list, by source. */
-export function itemLabel(model: ItemModel, order: Pick<Order, 'project'>): string {
-  switch (model.source) {
-    case 'catalog': return model.productName;
-    case 'upload': return model.fileName;
-    case 'project': return model.file?.name ?? order.project?.title ?? t("Whole project");
-    case 'printOnDemand': return model.title;
-  }
 }
 
 /** Where one model file to slice comes from. */
@@ -141,7 +130,7 @@ const wishedMaterial = (filaments: FilamentChoice[]) => filaments.find((filament
 function catalogPlan(model: CatalogModel, getProduct: ReturnType<typeof useProducts>['getProduct']): SlicingPlan {
   const product = getProduct(model.productId);
   const mesh = product?.mesh;
-  const plates = model.plates?.map((plate) => plate.id) ?? mesh?.selectedPlates ?? (mesh?.plate ? [mesh.plate] : [1]);
+  const plates = model.plates?.map((plate) => plate.id) ?? (mesh?.selectedPlates.length ? mesh.selectedPlates : [1]);
   const runs = orderedRuns(model.plates
     ? model.plates.map((plate) => variantRun(plate.id, plate.appearance?.printVariant))
     : [variantRun(plates[0], model.printVariant)]);
@@ -248,7 +237,7 @@ function ItemMeasurements({ order, item, index, pricing, modelOf, fileUrl, proje
         const mesh = product?.mesh;
         if (mesh) {
           // The shop's print file holds the whole set: sliced with the ordered variants at the ordered scale.
-          const plates = model.print?.plates.map(({ plateId }) => plateId ?? 1) ?? mesh.selectedPlates ?? [1];
+          const plates = model.print?.plates.map(({ plateId }) => plateId ?? 1) ?? (mesh.selectedPlates.length ? mesh.selectedPlates : [1]);
           const runs = model.print ? orderedRuns(model.print.plates.map(({ plateId, variant }) => variantRun(plateId ?? 1, variant))) : null;
           return {
             jobs: [{ key: 'print-file', label: mesh.fileName, file: { kind: 'load', label: mesh.fileName, load: () => loadModelBuffer(mesh.url) }, runs, plates, scale: model.print?.scale ?? 1, copies: 1 }],
@@ -349,7 +338,7 @@ function ItemMeasurements({ order, item, index, pricing, modelOf, fileUrl, proje
     setBusy(true);
     setMessage(null);
     try {
-      onSaved(await api.reviewOrderItem(order.id, index, { ...draft, ...(sliced && { sliced }) }));
+      onSaved(await api.reviewOrderItem(order.id, index, { ...draft, ...(sliced && { sliced }) }, order.workflow?.revision ?? 0));
       setMessage({ kind: 'success', text: t("Measurements saved.") });
     } catch (err) {
       setMessage({ kind: 'error', text: err instanceof ApiError ? [err.message, ...err.details].join(' ') : t("Could not save the measurements.") });

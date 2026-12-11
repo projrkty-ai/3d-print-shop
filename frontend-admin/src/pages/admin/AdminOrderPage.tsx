@@ -6,7 +6,6 @@ import { LoadState } from '../../components/LoadState';
 import type { Order, PricingSettings, ProjectProduct } from '../../types';
 import type { UploadFile } from '../../utils/printEstimate';
 import { formatPrice } from '../../utils/pricing';
-import { formatDuration } from '../../utils/projectPricing';
 import { CreateProjectProduct } from './CreateProjectProduct';
 import { LogBook } from './LogBook';
 import { useLogBook } from './logBookData';
@@ -14,8 +13,8 @@ import { OrderMeasurements } from './OrderMeasurements';
 import { OrderModels } from './OrderModels';
 import { OrderPrintFiles } from './OrderPrintFiles';
 import { OrderProcessing } from './OrderProcessing';
-import { formatDateTime, formatOrderPrice, OrderSourceBadge, OrderStatusBadge, uploadFiles } from './orderDisplay';
-import { durationUnits } from './PricingBreakdown';
+import { formatDateTime, formatDuration, formatOrderPrice, OrderSourceBadge, OrderStatusBadge, uploadFiles } from './orderDisplay';
+import { ProductionWorkflow } from './ProductionWorkflow';
 import { useAdminData } from './useAdminData';
 import { useCustomerModels, type CustomerModel } from './useCustomerModels';
 import { useProjectFiles } from './useProjectFiles';
@@ -40,7 +39,8 @@ export function AdminOrderPage() {
 
 /**
  * One order, whatever its models' source: the models (the only source-specific part), their
- * measurements and price, the processing with status emails, the log book and the customer.
+ * measurements and price, the processing with status emails, the log book, the customer and the
+ * production workflow (proofs, inspections, defects and remakes).
  */
 function OrderDetails({ order, pricing, onSaved }: { order: Order; pricing: PricingSettings | null; onSaved: (order: Order) => void }) {
   const navigate = useNavigate();
@@ -155,6 +155,7 @@ function OrderDetails({ order, pricing, onSaved }: { order: Order; pricing: Pric
           </section>
         </aside>
       </div>
+      <ProductionWorkflow order={order} onSaved={onSaved} />
     </div>
   );
 }
@@ -171,7 +172,7 @@ function PrintJobCard({ order }: { order: Order }) {
       </p>
       <dl className="config-details">
         <dt>{t("Print time")}</dt>
-        <dd>{formatDuration(job.printMinutes, durationUnits())}</dd>
+        <dd>{formatDuration(job.printMinutes)}</dd>
         <dt>{t("Joined the queue")}</dt>
         <dd>{formatDateTime(job.queuedAt)}</dd>
         {job.startedAt ? (
@@ -232,6 +233,12 @@ function OrderPriceCard({ order }: { order: Order }) {
         <dt>{t("From the measurements")}</dt>
         <dd>{price.reviewed === null ? <span className="muted">{t("Not every item is measured.")}</span> : formatPrice(price.reviewed)}</dd>
       </dl>
+      <h3>{t("Payment")}</h3>
+      <p>{order.payment
+        ? t("Online payment is unavailable. Offline payment is not tracked here.")
+        : price.total === null
+          ? t("There is nothing to pay until the order has a price.")
+          : t("Payment information is unavailable for this older order.")}</p>
     </section>
   );
 }
