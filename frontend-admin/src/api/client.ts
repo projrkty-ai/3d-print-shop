@@ -1,5 +1,5 @@
 import { t } from '../i18n';
-import type { MediaLibrary, ModeratedReview, Order, OrderReport, OrderStatus, Product } from '../types';
+import type { MediaLibrary, ModeratedReview, Order, OrderReport, OrderStatus, OrderSummary, Product } from '../types';
 import { API_BASE_URL, resolveAssetUrl } from './urls';
 import type { ManufacturingPackage, WorkflowActionInput } from '../../../shared/domain/orderWorkflow';
 
@@ -81,7 +81,8 @@ const orderPath = (id: string) => `/orders/${encodeURIComponent(id)}`;
 export const api = {
   /** Checks a token before it is stored. */
   async isValidAdminToken(token: string): Promise<boolean> {
-    const session = await fetch(`${API_BASE_URL}/admin/session`, { credentials: 'include', headers: { Authorization: `Bearer ${token}` } });
+    // Without cookies: a session left over in this browser must not vouch for a wrong key.
+    const session = await fetch(`${API_BASE_URL}/admin/session`, { credentials: 'omit', headers: { Authorization: `Bearer ${token}` } });
     if (session.status === 401) return false;
     if (!session.ok) throw new ApiError(session.status, t("The server could not check the key (HTTP {0}).", session.status));
     await fetch(`${API_BASE_URL}/admin/login`, {
@@ -123,14 +124,14 @@ export const api = {
 
   logoutAdmin: () => request<void>('POST', '/admin/logout'),
   listOrders: async (status?: OrderStatus, search?: string) => {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({ view: 'summary' });
     if (status) params.set('status', status);
     if (search?.trim()) params.set('search', search.trim());
-    const orders: Order[] = [];
+    const orders: OrderSummary[] = [];
     let cursor: string | undefined;
     do {
       if (cursor) params.set('cursor', cursor);
-      const page: Order[] = await request<Order[]>('GET', `/orders${params.size ? `?${params}` : ''}`);
+      const page: OrderSummary[] = await request<OrderSummary[]>('GET', `/orders?${params}`);
       orders.push(...page);
       cursor = page.length === 500 ? page[page.length - 1].id : undefined;
     } while (cursor);

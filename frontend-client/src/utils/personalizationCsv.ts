@@ -75,7 +75,7 @@ export function parsePersonalizationCsv(input: string, product: Product, base: C
     const dimensionError = validateDimensions(customization.dimensions);
     if (dimensionError) errors.push(dimensionError);
     errors.push(...customizationEngravingErrors(product, customization).map((error) => error.message));
-    errors.push(...configurationFeatureErrors(product, customization));
+    errors.push(...configurationFeatureErrors(product, customization, undefined, (message) => t(message)));
     return { row: index + 2, text, colorId, customization, errors: [...new Set(errors)] };
   });
 }

@@ -6,6 +6,7 @@ import { decorationLayoutErrors } from '@app/utils/decorationLayout';
 
 export const { customizationEngravingErrors, validateProduct, validateEngraving } = createValidation({
   axisLabels: AXIS_LABELS, decorationLayoutErrors,
+  productFeatureError: (message) => t(message),
   modelDimensionError, modelVolumeError, colorNameError, colorHexError, colorPriceError,
   colorPartNameError, engravingMaxLinesError, engravingLinesError, engravingLengthError,
   nameRequired: t("Name is required."),

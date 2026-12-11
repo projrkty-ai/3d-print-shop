@@ -107,6 +107,28 @@ describe('private proof and quality APIs', () => {
     await request(app).get(`/api/orders/${order.id}/package`).expect(401);
     await request(app).patch(`/api/orders/${order.id}`).set(admin).send({ status: 'printing' }).expect(400);
   });
+  it('gates corrections that skip production and ships the proof approved for the latest production run', async () => {
+    let order: Order = await createOrder(db, input);
+    const token = (order as Awaited<ReturnType<typeof createOrder>>).trackingToken;
+    const app = createApp({ db, adminToken: 'workflow-test-admin' });
+    const approve = async (version: number) => {
+      await request(app).post('/api/orders/track/workflow').send({ number: order.number, token, action: 'proof',
+        revision: order.workflow!.revision, version, outcome: 'approved' }).expect(200);
+      order = (await db.orders.findOne({ id: order.id }))!;
+    };
+    order = await action(order, { action: 'proof', description: 'First layout' });
+    order = await patch(order, 'paid');
+    await expect(patch(order, 'shipped', true, 'Skip ahead')).rejects.toThrow('approval');
+    await expect(patch(order, 'delivered', true, 'Skip ahead')).rejects.toThrow('approval');
+    await approve(1);
+    order = await patch(order, 'printing');
+    expect(order.workflow!.productionProofVersion).toBe(1);
+    order = await patch(order, 'paid', true, 'Layout changed');
+    order = await action(order, { action: 'proof', description: 'Second layout' });
+    await approve(2);
+    order = await patch(order, 'printing');
+    expect(order.workflow!.productionProofVersion).toBe(2);
+  });
   it('stores proof images privately outside order documents and rejects forged image bytes', async () => {
     const app = createApp({ db, adminToken: 'workflow-test-admin' });
     const order = await createOrder(db, input);
@@ -150,6 +172,23 @@ describe('private proof and quality APIs', () => {
     expect(guestWorkflow(order)).not.toHaveProperty('inspections');
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse(order.workflow!.deliveredAt!) + 8 * 86400000);
     await expect(mutateOrder(db, order.id, order.workflow!.revision, (o, w) => applyGuestAction(o, w, { action: 'defect', revision: w.revision, line: 0, unit: 1, comment: 'Late' }))).rejects.toThrow('window');
+  });
+  it('keeps texture images out of stored remakes but includes them in the remake package', async () => {
+    const texture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6AAAAAElFTkSuQmCC';
+    await db.products.updateOne({ id: 'spiral-vase' }, { $set: { 'texture.enabled': true } });
+    let order: Order = await createOrder(db, { ...input, items: [input.items[0],
+      { ...input.items[0], customization: { ...input.items[0].customization, textureDataUrl: texture } }] });
+    order = await patch(await patch(order, 'paid'), 'printing');
+    order = await action(order, { action: 'inspection', line: 1, unit: 1, outcome: 'fail',
+      checks: order.workflow!.checklist.map((label) => ({ label, passed: false })) });
+    order = await action(order, { action: 'remake', inspectionId: order.workflow!.inspections[0].id, reason: 'Surface', specification: 'original' });
+    const remake = order.workflow!.remakes[0];
+    expect(JSON.stringify(order.workflow)).not.toContain(texture);
+    expect(order.items[1].customization.textureDataUrl).toBe(texture);
+    const pkg = await manufacturingPackage(db, order, remake.id);
+    expect(pkg.items).toEqual([{ ...order.items[1], quantity: 1, lineTotal: order.items[1].unitPrice }]);
+    remake.items[0].customization.textureDataUrl = 'data:legacy';
+    expect((await manufacturingPackage(db, order, remake.id)).items[0].customization.textureDataUrl).toBe('data:legacy');
   });
   it('pins original production approval separately from an approved remake correction and gates remake fulfillment', async () => {
     let order: Order = await createOrder(db, input);
@@ -235,6 +274,30 @@ describe('pinned manufacturing assets', () => {
     expect(revisionPreview.digest).not.toBe(preview.digest);
     await db.products.updateOne({ id: 'spiral-vase' }, { $inc: { basePrice: 5 } });
     await expect(createOrder(db, { ...batched, pricingDigest: revisionPreview.digest })).rejects.toThrow('revisions changed');
+  });
+  it('shares one pinned model between the lines of an order and removes every copy with it', async () => {
+    const bytes = Buffer.from('solid shared\nendsolid shared\n');
+    const upload = db.modelFiles.openUploadStream('shared.stl');
+    await new Promise<void>((resolve, reject) => { upload.on('finish', resolve).on('error', reject); upload.end(bytes); });
+    await db.products.updateOne({ id: 'spiral-vase' }, { $set: { mesh: { url: `/api/model-files/${upload.id.toHexString()}`,
+      format: 'stl', fileName: 'shared.stl', sizeBytes: bytes.length, triangleCount: 1, parts: [], plates: [], selectedPlates: [] } } });
+    const order = await createOrder(db, { ...input, items: [input.items[0], { ...input.items[0], quantity: 3 }] });
+    expect(await db.orderAssets.find().toArray()).toHaveLength(1);
+    expect(order.items[1].manufacturing!.assets).toEqual(order.items[0].manufacturing!.assets);
+    expect((await manufacturingPackage(db, order)).assets).toHaveLength(1);
+    const app = createApp({ db, adminToken: 'workflow-test-admin' });
+    await request(app).delete(`/api/orders/${order.id}`).set(admin).expect(204);
+    expect(await db.orderAssets.find().toArray()).toHaveLength(0);
+  });
+  it('checks features on normalized choices, so omitted plates and unused options are not failures', async () => {
+    await db.products.updateOne({ id: 'spiral-vase' }, { $set: {
+      'engraving.enabled': true,
+      engravingRegion: { widthMm: 40, heightMm: 10, minLetterMm: 0.1, evidence: 'trial', blocking: true },
+      mesh: { url: '/models/x.stl', format: 'stl', fileName: 'x.stl', sizeBytes: 1, triangleCount: 1, parts: [],
+        plates: [1, 2].map((id) => ({ id, name: `Plate ${id}`, objectCount: 1, parts: [], model: { widthMm: 110, depthMm: 110, heightMm: 200, volumeCm3: 100 } })),
+        selectedPlates: [1, 2] },
+    } });
+    await expect(previewOrder(db, input)).resolves.toMatchObject({ digest: expect.any(String) });
   });
   it('rejects invalid templates before normalization and pins server-generated STL at the ordered dimensions', async () => {
     await db.products.updateOne({ id: 'spiral-vase' }, { $set: {

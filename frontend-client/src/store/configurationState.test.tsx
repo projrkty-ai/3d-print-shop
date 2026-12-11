@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import type { CartItem } from '../types';
 import { CartProvider, useCart } from './CartContext';
+import { isProductDraft, useProductDraft } from './useProductDraft';
 import { HISTORY_LIMIT, useConfigurationHistory } from './useConfigurationHistory';
 import { createSeedProducts } from '../data/seedProducts';
 import { defaultCustomization } from '../utils/customization';
@@ -40,6 +41,43 @@ it('replaces exactly one line preserving ID and timestamp and atomically adds bo
   expect(cart!.items).toHaveLength(50);
   act(() => cart.addItem(item));
   expect(cart!.items).toHaveLength(50);
+});
+
+it('adopts cart changes from another tab without answering them, then keeps saving its own', () => {
+  let cart: ReturnType<typeof useCart>;
+  function Consumer() { cart = useCart(); return null; }
+  act(() => root.render(<CartProvider><Consumer /></CartProvider>));
+  const product = createSeedProducts()[0], customization = defaultCustomization(product);
+  const item = { productId: product.id, productName: product.name, customization, ...summarizeConfiguration(product, customization), quantity: 4, unitPrice: 10 };
+  const other = JSON.stringify([{ ...item, id: 'other-tab', addedAt: '2026-01-01' }]);
+  const notify = (newValue: string | null) => act(() => {
+    window.dispatchEvent(new StorageEvent('storage', { key: 'printforge.cart', newValue, storageArea: localStorage }));
+  });
+  const write = vi.spyOn(Storage.prototype, 'setItem');
+  notify(other);
+  expect(cart!.items.map((entry) => entry.id)).toEqual(['other-tab']);
+  notify('{"broken"');
+  notify('[{"id":1}]');
+  expect(cart!.items).toHaveLength(1);
+  expect(write).not.toHaveBeenCalled();
+  act(() => cart.addItem(item));
+  expect(JSON.parse(localStorage.getItem('printforge.cart')!)).toHaveLength(2);
+  write.mockRestore();
+  notify(null);
+  expect(cart!.items).toEqual([]);
+});
+
+it('keeps a draft restorable while its compartment count is cleared', () => {
+  const product = createSeedProducts()[0];
+  product.template = { kind: 'organizer', version: 1, minCompartments: 1, maxCompartments: 6, wallMm: 2 };
+  let draft: ReturnType<typeof useProductDraft>;
+  function Consumer() { draft = useProductDraft(product); return null; }
+  act(() => root.render(<Consumer />));
+  act(() => draft.setDraft((value) => ({ ...value, engravingText: 'Keep me' })));
+  act(() => draft.setDraft((value) => ({ ...value, template: { version: 1, compartments: NaN } })));
+  const saved: unknown = JSON.parse(localStorage.getItem(`printforge.productDraft:${product.id}`)!);
+  expect(isProductDraft(saved)).toBe(true);
+  expect(saved).toMatchObject({ customization: { engravingText: 'Keep me', template: { compartments: null } } });
 });
 
 it('bounds undo steps and prevents unbounded texture history', () => {

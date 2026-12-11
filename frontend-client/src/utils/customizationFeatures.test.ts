@@ -19,6 +19,7 @@ describe('configuration repairs and selective copying', () => {
   it('initializes template defaults and retains template and component selections during normalization and copying', () => {
     const { product } = fixture();
     product.template = { kind: 'organizer', version: 2, minCompartments: 1, maxCompartments: 6, wallMm: 2 };
+    product.component = { family: 'bins', version: 1, role: 'base', compatibleRoles: ['lid'], minScale: 1, maxScale: 2, evidence: 'fit trial' };
     const customization = defaultCustomization(product);
     expect(customization.template).toEqual({ version: 2, compartments: 1 });
     customization.template = { version: 2, compartments: 3 };
@@ -39,6 +40,30 @@ describe('configuration repairs and selective copying', () => {
     expect(isProductDraft({ version: 1, quantity: 1, customization: unfinished })).toBe(true);
     expect(restoreCustomization(unfinished).template?.compartments).toBeNaN();
     expect(restoreCustomization(unfinished).fitWith?.dimensions.widthMm).toBeNaN();
+  });
+  it('repairs template and component selections the product no longer offers', () => {
+    const { product } = fixture();
+    const saved = { ...defaultCustomization(product), template: { version: 1, compartments: 9 },
+      fitWith: { productId: 'paired', revision: 4, dimensions: { widthMm: 20, depthMm: 30, heightMm: 40 } } };
+    const removed = normalizeCustomizationWithReport(product, saved);
+    expect(removed.customization.template).toBeUndefined();
+    expect(removed.customization.fitWith).toBeUndefined();
+    expect(removed.changes).toEqual([
+      { plateId: null, field: 'template', before: '9', after: null },
+      { plateId: null, field: 'fitWith', before: 'paired', after: null },
+    ]);
+    product.template = { kind: 'organizer', version: 2, minCompartments: 1, maxCompartments: 6, wallMm: 2 };
+    expect(normalizeCustomizationWithReport(product, saved).customization.template).toEqual({ version: 2, compartments: 6 });
+    const unfinished = { ...saved, fitWith: undefined, template: { version: 2, compartments: NaN } };
+    expect(normalizeCustomizationWithReport(product, unfinished).changes).toEqual([]);
+  });
+  it('returns shared parts to their file color when the copied source has no override', () => {
+    const { product } = fixture();
+    const part = { key: 'shared', name: 'Shared', fileColor: '#000' };
+    product.mesh!.plates.forEach((plate) => { plate.parts = [part]; });
+    const customization = defaultCustomization(product);
+    customization.plates['2'].partColors = { shared: product.colors[0].id };
+    expect(copyPlateAppearance(product, customization, 1, [2], ['filament']).customization.plates['2'].partColors).toEqual({});
   });
   it('reports exactly the affected color, leaves other plates and unfinished dimensions alone', () => {
     const { product, customization } = fixture();

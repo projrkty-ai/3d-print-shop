@@ -1,11 +1,16 @@
 import { LANGUAGE, setStoredLanguage, t } from '../i18n';
 import { useState } from 'react';
-import { Link, NavLink, Outlet } from 'react-router';
+import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { SHOP_NAME } from '../config';
 import { useCart } from '../store/CartContext';
+import { useLastOrder } from '../store/LastOrderContext';
 
 export function Layout() {
   const { itemCount, persistenceError } = useCart();
+  const { lastOrder, setLastOrder } = useLastOrder();
+  const { pathname } = useLocation();
+  // An empty cart page shows the full confirmation itself.
+  const showLastOrder = lastOrder && !(pathname === '/cart' && itemCount === 0);
   const [languageError, setLanguageError] = useState(false);
 
   function changeLanguage(value: string) {
@@ -46,6 +51,12 @@ export function Layout() {
       <main className="main">
         {persistenceError && <p className="banner banner--warning" role="alert">{persistenceError}</p>}
         {languageError && <p className="banner banner--warning" role="alert">{t("Could not save the language preference in this browser.")}</p>}
+        {showLastOrder && <div className="banner banner--success" role="status">
+          <p>{t("Your order number is")} <strong className="mono">{lastOrder.number}</strong>.{' '}
+            {t("Save this tracking code before closing this tab:")} <strong className="mono">{lastOrder.trackingToken}</strong></p>
+          {lastOrder.changesIgnored && <p>{t("This order was placed by your earlier attempt. Later changes are not part of it and your cart was kept: remove what you have already ordered, or contact us to change the order.")}</p>}
+          <button type="button" className="btn btn--small" onClick={() => setLastOrder(null)}>{t("I saved the code")}</button>
+        </div>}
         <Outlet />
       </main>
       <footer className="footer">

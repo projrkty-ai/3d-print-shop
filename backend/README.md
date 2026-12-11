@@ -59,7 +59,7 @@ Admin requests use `Authorization: Bearer <ADMIN_TOKEN>`.
 | POST | `/orders` | Customer checkout; requires a reviewed pricing digest and revalidates current prices |
 | POST | `/orders/track` | Guest lookup using order number and tracking token |
 | POST | `/orders/track/reorder` | Guest retrieves configuration choices for reorder |
-| GET | `/orders` | Admin list; optional `status` filter |
+| GET | `/orders` | Admin list; optional `status` filter; `view=summary` omits configurations, textures and workflow records |
 | GET | `/orders/:id` | Admin order details |
 | GET | `/reports/orders` | Admin order counts, order values and top products |
 | GET | `/reviews?productId=...` | Public approved reviews, newest 100 |
@@ -86,7 +86,9 @@ Pagination totals and request IDs are exposed through CORS response headers.
 Authenticated responses are private and uncacheable; product reads vary by authorization
 and cookie. Per-process, per-IP, one-minute quotas permit ten login attempts, ten share
 creations, 300 share reads and 300 other API requests across all paths. Case and trailing
-slash variants share quotas. CORS preflights do not consume these quotas. The in-memory
+slash variants share quotas. CORS preflights do not consume these quotas. Ten wrong administrator keys per
+minute, at login or as `Bearer` on any route, block further key checks from that IP with 429
+(even correct ones, unless a live session cookie accompanies them). The in-memory
 limiter is bounded and is not a substitute for infrastructure-wide production limits;
 set `TRUST_PROXY=1` only behind exactly one trusted reverse proxy.
 
@@ -115,6 +117,12 @@ The reorder endpoint returns the original choices, including any uploaded textur
 only after token verification. The storefront requires all items and options to remain
 available, recalculates current prices, and asks the customer to review the cart; checkout
 always validates and prices again on the server.
+
+`POST /orders` accepts an optional `checkoutKey`: 32 random bytes as base64url (43 characters),
+generated per checkout and repeated on every retry. A repeated key returns the order it
+already placed with the same tracking token, instead of a second order; `changesIgnored: true`
+marks a retry whose details differed. The token is derived from the key and only hashes are
+stored, so treat the key as a secret. Without a key every request places a new order.
 
 `POST /orders/preview` (implemented by `previewOrder(db, input)`) returns the authoritative
 `PricingPreview`: normalized/repaired
@@ -163,7 +171,8 @@ are rejected. The workflow route uses this same exported `orderUpdate` schema.
   `specification: "original" | "approved-correction"` and, for corrections, an approved
   `proofVersion`. A separate job snapshots the affected unit and approval without
   overwriting original items, price or inspections. An arrangement proof cannot
-  authorize new dimensions, materials or commercial terms.
+  authorize new dimensions, materials or commercial terms. Stored remake items omit texture
+  images (`textureDataUrl: null`); the remake package restores them from the ordered item.
 - `action: "remake-status"`, `id`, `status`, `note`: pending/failed → printing →
   passed/failed; only a passed remake can become fulfilled. Every decision is retained.
 
@@ -212,7 +221,8 @@ compartment count and ordered scale.
 
 `GET /orders/:id/package` downloads an administrator-only, self-contained JSON handoff
 (`printforge-manufacturing-v1`) with machine-readable item snapshots, asset bytes as
-base64, actual checksums and the proof pinned when original production began.
+base64, actual checksums and the proof approved for the latest production start before delivery.
+Order lines using the same uploaded model share one pinned copy.
 `GET /orders/:id/remakes/:remakeId/package` supplies the affected remake unit and its
 explicitly approved arrangement correction, if any. The admin page downloads both.
 The manifest flags manual decoration: text/layout/texture choices are not silently
@@ -236,6 +246,9 @@ review is permitted per order and product; it remains private until approved by 
 administrator. Review text is stored as plain text and rendered as text. Orders created
 before guest tracking cannot submit reviews. Customer photos are not yet supported,
 and the moderation list is limited to the newest 500 entries.
+
+New product ids never reuse one found in products, orders, reviews or active shared
+configurations, so a deleted product's reviews cannot attach to another product.
 
 Shared configuration links use 256-bit random tokens, expire after seven days, and are
 deleted by MongoDB TTL cleanup. The API checks expiration even before TTL deletion.

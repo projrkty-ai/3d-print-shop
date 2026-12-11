@@ -8,9 +8,13 @@ import { AdminOrderPage } from './AdminOrderPage';
 import { api } from '../../api/client';
 
 const { loadOrder } = vi.hoisted(() => ({ loadOrder: vi.fn() }));
-vi.mock('./useAdminData', () => ({
-  useAdminData: () => ({ state: { status: 'ready', data: loadOrder() }, setData: vi.fn(), reload: vi.fn() }),
-}));
+vi.mock('./useAdminData', async () => {
+  const { useState } = await import('react');
+  return { useAdminData: () => {
+    const [data, setData] = useState<Order>(() => loadOrder());
+    return { state: { status: 'ready', data }, setData, reload: vi.fn() };
+  } };
+});
 
 const order: Order = {
   id: 'order-1', number: 'PF-1', status: 'paid',
@@ -100,4 +104,34 @@ describe('order payment placeholder', () => {
     await act(async () => root.unmount());
     container.remove();
   });
+});
+
+it('adopts another administrator\'s note with the latest workflow and clears entries once recorded', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  loadOrder.mockReturnValue(order);
+  vi.spyOn(api, 'getOrder').mockResolvedValue({ ...order, adminNote: 'Written elsewhere', trackingUrl: 'https://carrier.example/9' });
+  const workflow = vi.spyOn(api, 'orderWorkflow').mockResolvedValue({ ...order, adminNote: 'Written elsewhere' });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={['/admin/orders/order-1']}>
+      <Routes><Route path="/admin/orders/:orderId" element={<AdminOrderPage />} /></Routes>
+    </MemoryRouter>,
+  ));
+  const button = (text: string) => [...container.querySelectorAll('button')].find((entry) => entry.textContent === text)!;
+  await act(async () => button('Reload latest workflow').click());
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[name="adminNote"]')!.value).toBe('Written elsewhere');
+  expect(container.querySelector<HTMLInputElement>('input[type="url"]')!.value).toBe('https://carrier.example/9');
+  expect(button('Save changes').disabled).toBe(true);
+  const evidence = [...container.querySelectorAll('label')].find((label) => label.textContent?.startsWith('Internal evidence'))!.querySelector('textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(evidence, 'Unit 1 only');
+    evidence.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => button('Record inspection').click());
+  expect(workflow).toHaveBeenCalledWith(order.id, expect.objectContaining({ evidence: 'Unit 1 only' }));
+  expect(evidence.value).toBe('');
+  await act(async () => root.unmount());
+  container.remove();
 });

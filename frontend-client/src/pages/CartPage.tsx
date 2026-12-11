@@ -4,17 +4,16 @@ import { Link } from 'react-router';
 import { ConfigurationDetails, ItemSwatch } from '../components/ConfiguredItem';
 import { MAX_QUANTITY } from '../config';
 import { useCart } from '../store/CartContext';
-import type { PlacedOrder } from '../types';
+import { useLastOrder, type LastOrder } from '../store/LastOrderContext';
 import { formatPrice } from '../utils/pricing';
 import { CheckoutForm } from './CheckoutForm';
 
 export function CartPage() {
   const { items, total, updateQuantity, removeItem, clear } = useCart();
   const [checkingOut, setCheckingOut] = useState(false);
-  // The placed order, with the cart total it replaced (to explain any price change).
-  const [placed, setPlaced] = useState<{ order: PlacedOrder; cartTotal: number } | null>(null);
+  const { lastOrder, setLastOrder } = useLastOrder();
 
-  if (placed) return <OrderConfirmation {...placed} />;
+  if (lastOrder && items.length === 0) return <OrderConfirmation order={lastOrder} />;
 
   if (items.length === 0) {
     return (
@@ -85,8 +84,12 @@ export function CartPage() {
           items={items}
           onCancel={() => setCheckingOut(false)}
           onPlaced={(order) => {
-            setPlaced({ order, cartTotal: total });
-            clear();
+            setLastOrder({ number: order.number, trackingToken: order.trackingToken, email: order.customer.email,
+              total: order.total, cartTotal: order.changesIgnored ? order.total : total, changesIgnored: order.changesIgnored });
+            // The customer may have left and added products meanwhile; only the ordered lines are done.
+            // After a recovered earlier attempt it's unknown which lines those were, so the customer decides.
+            if (!order.changesIgnored) items.forEach((item) => removeItem(item.id));
+            setCheckingOut(false);
           }}
         />
       )}
@@ -94,23 +97,23 @@ export function CartPage() {
   );
 }
 
-function OrderConfirmation({ order, cartTotal }: { order: PlacedOrder; cartTotal: number }) {
+function OrderConfirmation({ order }: { order: LastOrder }) {
   return (
     <div className="card order-confirmation" role="status">
       <h1>{t("Thank you for your order!")}</h1>
       <p>
         {t("Your order number is")} <strong className="mono">{order.number}</strong>{t(". Keep it for any questions about your order.")}
       </p>
-      <p>{t("Save this tracking code now. It will not be shown again:")} <strong className="mono">{order.trackingToken}</strong></p>
+      <p>{t("Save this tracking code before closing this tab:")} <strong className="mono">{order.trackingToken}</strong></p>
       <p><Link to="/track-order">{t("Track your order")}</Link></p>
       <p>
         {t("Total:")} <strong>{formatPrice(order.total)}</strong>
-        {order.total !== cartTotal && (
-          <span className="muted"> {t("(prices changed since the items were added to your cart: was")} {formatPrice(cartTotal)})</span>
+        {order.total !== order.cartTotal && (
+          <span className="muted"> {t("(prices changed since the items were added to your cart: was")} {formatPrice(order.cartTotal)})</span>
         )}
       </p>
       <p className="muted">
-        {t("We'll contact you at")} {order.customer.email} {t("to confirm the order and arrange payment.")}
+        {t("We'll contact you at")} {order.email} {t("to confirm the order and arrange payment.")}
       </p>
       <Link to="/" className="btn btn--primary">
         {t("Continue shopping")}

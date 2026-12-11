@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { t } from '../i18n';
 import { ORDER_STATUSES, type OrderStatus } from '../domain/types';
 import type { AdminAuth } from '../auth';
-import { withoutOrderSecrets, type Collections, type OrderDocument } from '../db';
+import { orderSummary, withoutOrderSecrets, type Collections, type OrderDocument } from '../db';
 import { HttpError, notFound } from '../http';
 import { createOrder, previewOrder } from '../orders';
 import { orderInput, orderListQuery } from '../schemas';
@@ -70,12 +70,12 @@ export function ordersRouter(db: Collections, { requireAdmin }: AdminAuth) {
     res.json(order.items.map(({ productId, customization, quantity, batchId }) => ({ productId, customization, quantity, ...(batchId && { batchId }) })));
   });
 
-  /** Newest first. Optional `?status=paid` and `?limit=50`. */
+  /** Newest first. Optional `?status=paid`, `?limit=50` and `?view=summary` (without configurations). */
   router.get('/', requireAdmin, async (req, res) => {
     if (req.query.status !== undefined && !ORDER_STATUSES.includes(req.query.status as OrderStatus)) {
       throw new HttpError(400, t('unknownStatus', ORDER_STATUSES.join(', ')));
     }
-    const { status, limit, search, cursor: cursorId } = orderListQuery.parse(req.query);
+    const { status, limit, search, view, cursor: cursorId } = orderListQuery.parse(req.query);
     const filter: Filter<OrderDocument> = status ? { status } : {};
     if (search?.trim()) {
       const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -88,14 +88,14 @@ export function ordersRouter(db: Collections, { requireAdmin }: AdminAuth) {
     const total = await db.orders.countDocuments(filter);
     let pageFilter = filter;
     if (cursorId !== undefined) {
-      const cursor = await db.orders.findOne({ $and: [filter, { id: cursorId }] }, withoutOrderSecrets);
+      const cursor = await db.orders.findOne({ $and: [filter, { id: cursorId }] }, orderSummary);
       if (!cursor) throw new HttpError(400, t('invalidOrderCursor'));
       pageFilter = { $and: [filter, { $or: [
         { createdAt: { $lt: cursor.createdAt } },
         { createdAt: cursor.createdAt, id: { $gt: cursor.id } },
       ] }] };
     }
-    const items = await db.orders.find(pageFilter, withoutOrderSecrets).sort({ createdAt: -1, id: 1 }).limit(limit).toArray();
+    const items = await db.orders.find(pageFilter, view === 'summary' ? orderSummary : withoutOrderSecrets).sort({ createdAt: -1, id: 1 }).limit(limit).toArray();
     res.setHeader('X-Total-Count', String(total));
     res.setHeader('Cache-Control', 'private, no-store');
     res.json(items);
@@ -143,7 +143,12 @@ export function ordersRouter(db: Collections, { requireAdmin }: AdminAuth) {
     await withCatalogMutation(db, async () => {
       const order = await db.orders.findOneAndDelete({ id: req.params.id });
       if (!order) throw notFound('Order');
-      for (const id of workflowAssetIds(order)) await db.orderAssets.delete(new ObjectId(id));
+      // The order is already gone, so one missing file must not leave the remaining private files behind.
+      for (const id of workflowAssetIds(order)) {
+        await db.orderAssets.delete(new ObjectId(id)).catch((error: unknown) => {
+          if (!(error instanceof Error && /not found/i.test(error.message))) throw error;
+        });
+      }
       res.status(204).end();
     });
   });

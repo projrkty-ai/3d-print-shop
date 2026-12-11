@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createSeedProducts } from './domain/data/seedProducts';
 import { defaultCustomization } from './domain/utils/customization';
 import { calculatePrice } from './domain/utils/pricing';
-import { componentFit, configurationFeatureErrors, engravingFit, materialAdvice, productFeatureErrors, templateVolumeCm3 } from '../../shared/domain/utils/productFeatures';
+import { componentFit, configurationFeatureErrors, engravingFit, materialAdvice, productFeatureErrors, templateVolumeCm3, uniformDimensions } from '../../shared/domain/utils/productFeatures';
 import { organizerTriangles, templateStl } from './templateGeometry';
 import { stlTriangles, trueScaleGlb } from './arGeometry';
 import type { Product } from './domain/types';
@@ -67,6 +67,23 @@ describe('shop-owned physical product rules', () => {
     expect(componentFit(base, base.model, lid, { widthMm: 200, depthMm: 160, heightMm: 80 })).not.toEqual([]);
     lid.component.version = 2;
     expect(componentFit(base, base.model, lid, lid.model)).not.toEqual([]);
+  });
+
+  it('accepts every proportional size rounded to 0.1 mm, including tall narrow models and their fitting parts', () => {
+    const tall = { widthMm: 20.3, depthMm: 20.3, heightMm: 200 };
+    const at = (model: typeof tall, scale: number) => ({ widthMm: Math.round(model.widthMm * scale * 10) / 10,
+      depthMm: Math.round(model.depthMm * scale * 10) / 10, heightMm: Math.round(model.heightMm * scale * 10) / 10 });
+    const base = organizer(), lid = organizer();
+    base.model = { ...tall, volumeCm3: 1 };
+    lid.model = { widthMm: 21.7, depthMm: 21.7, heightMm: 10, volumeCm3: 1 };
+    base.component = { family: 'bins', version: 1, role: 'base', compatibleRoles: ['lid'], minScale: 0.5, maxScale: 2, evidence: 'fit trial' };
+    lid.component = { ...base.component, role: 'lid', compatibleRoles: ['base'] };
+    for (let percent = 50; percent <= 120; percent++) {
+      expect(uniformDimensions(tall, at(tall, percent / 100)), `${percent}%`).toBe(true);
+      expect(componentFit(base, at(tall, percent / 100), lid, at(lid.model, percent / 100)), `${percent}%`).toEqual([]);
+    }
+    expect(uniformDimensions(tall, { ...tall, heightMm: 199 })).toBe(false);
+    expect(componentFit(base, at(tall, 1), lid, at(lid.model, 1.02))).not.toEqual([]);
   });
 
   it('blocks configured publication without rights evidence while preserving attestation meaning', () => {

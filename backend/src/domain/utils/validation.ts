@@ -1,10 +1,11 @@
 import { createValidation } from '../../../../shared/domain/utils/validation';
-import { t } from '../../i18n';
+import { t, tText } from '../../i18n';
 import { AXIS_LABELS } from './sizing';
 import { decorationLayoutErrors } from './decorationLayout';
 
 export const { customizationEngravingErrors, validateProduct, validateEngraving } = createValidation({
   axisLabels: AXIS_LABELS, decorationLayoutErrors,
+  productFeatureError: tText,
   modelDimensionError: (label, min, max) => t('modelDimension', label, min, max),
   modelVolumeError: (volume, box) => t('excessiveVolume', volume, box.toFixed(1)),
   colorNameError: (index) => t('colorName', index),

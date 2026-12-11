@@ -1,5 +1,5 @@
 import { formatCount, t } from '../../i18n';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { api } from '../../api/client';
 import { LoadState } from '../../components/LoadState';
@@ -13,7 +13,13 @@ export function AdminOrdersPage() {
   const flash = (location.state as { message?: string } | null)?.message;
   const [status, setStatus] = useState<OrderStatus | ''>('');
   const [query, setQuery] = useState('');
-  const { state, reload } = useAdminData(() => api.listOrders(status || undefined, query), [status, query]);
+  const [search, setSearch] = useState('');
+  // Every search loads all matching pages, so wait for a pause in typing.
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(query.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+  const { state, reload } = useAdminData(() => api.listOrders(status || undefined, search), [status, search]);
 
   const orders = state.status === 'ready' ? state.data : [];
   const revenue = orders.filter((o) => o.status !== 'cancelled').reduce((sum, o) => sum + o.total, 0);
@@ -96,7 +102,7 @@ export function AdminOrdersPage() {
               {orders.length === 0 && (
                 <tr>
                   <td colSpan={6} className="muted admin-table__empty">
-                    {status || query.trim() ? t("No orders match your search.") : t("No orders yet.")}
+                    {status || search ? t("No orders match your search.") : t("No orders yet.")}
                   </td>
                 </tr>
               )}

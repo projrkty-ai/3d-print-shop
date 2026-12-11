@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { polishText } from './i18nText';
 import { en as zodEnglish, pl as zodPolish } from 'zod/locales';
 
 export function parseLanguage(value: string | undefined): 'en' | 'pl' {
@@ -17,6 +18,8 @@ const en = {
   invalidRequest: () => 'Invalid request.',
   tooLarge: () => 'Request body is too large.',
   invalidJson: () => 'Request body is not valid JSON.',
+  modelMissing: (name: string) => `Model for ${name} is missing. Ask the shop to upload it again.`,
+  modelNotPinnable: (name: string) => `Model for ${name} cannot be pinned. Upload it to the shop before ordering; remote assets are not fetched.`,
   internalError: () => 'Something went wrong on our side.',
   tooManyRequests: () => 'Too many requests.',
   invalidPrice: () => 'The configured price is invalid.',
@@ -120,6 +123,8 @@ const pl: Catalog = {
   invalidRequest: () => 'Nieprawidłowe żądanie.',
   tooLarge: () => 'Treść żądania jest zbyt duża.',
   invalidJson: () => 'Treść żądania nie jest poprawnym JSON-em.',
+  modelMissing: (name) => `Brakuje modelu produktu ${name}. Poproś sklep o ponowne przesłanie pliku.`,
+  modelNotPinnable: (name) => `Nie można zapisać modelu produktu ${name}. Przed zamówieniem trzeba przesłać go do sklepu; zdalne pliki nie są pobierane.`,
   internalError: () => 'Wystąpił błąd po naszej stronie.',
   tooManyRequests: () => 'Zbyt wiele żądań.',
   invalidPrice: () => 'Cena konfiguracji jest nieprawidłowa.',
@@ -221,4 +226,9 @@ const catalog: Catalog = language === 'pl' ? pl : en;
 export function t<K extends keyof Catalog>(key: K, ...args: Parameters<Catalog[K]>): string {
   const translate = catalog[key] as (...values: Parameters<Catalog[K]>) => string;
   return translate(...args);
+}
+
+/** Translates a fixed message by its English text; `t` is for messages with parameters. */
+export function tText(message: keyof typeof polishText): string {
+  return language === 'pl' ? polishText[message] : message;
 }

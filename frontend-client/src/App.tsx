@@ -9,6 +9,7 @@ import { TrackOrderPage } from './pages/TrackOrderPage';
 import { CartProvider } from './store/CartContext';
 import { ProductsProvider } from './store/ProductsContext';
 import { FavoritesProvider } from './store/FavoritesContext';
+import { LastOrderProvider } from './store/LastOrderContext';
 import { ComparePage } from './pages/ComparePage';
 
 export function App() {
@@ -16,6 +17,7 @@ export function App() {
     <ProductsProvider>
       <CartProvider>
         <FavoritesProvider>
+        <LastOrderProvider>
         <BrowserRouter>
           <Routes>
             <Route element={<Layout />}>
@@ -29,6 +31,7 @@ export function App() {
             </Route>
           </Routes>
         </BrowserRouter>
+        </LastOrderProvider>
         </FavoritesProvider>
       </CartProvider>
     </ProductsProvider>

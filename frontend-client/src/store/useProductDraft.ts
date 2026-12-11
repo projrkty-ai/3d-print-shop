@@ -128,10 +128,12 @@ export function useProductDraft(product: Product, isolated?: { customization: Cu
       const result = normalizeCustomizationWithReport(product, next);
       const pendingRepairs = [...(previous.pendingRepairs ?? []), ...result.changes.filter((change) =>
         !previous.pendingRepairs?.some((old) => JSON.stringify(old) === JSON.stringify(change)))];
+      const unitPrice = pendingRepairs.length || validateDimensions(next.dimensions)
+        ? previous.unitPrice : calculatePrice(product, result.customization).unitPrice;
       return {
         ...previous, customization: saveCustomization(next), pendingRepairs,
-        unitPrice: pendingRepairs.length || validateDimensions(next.dimensions)
-          ? previous.unitPrice : calculatePrice(product, result.customization).unitPrice,
+        // An unfinished compartment count has no price; NaN would be saved as null and void the whole draft.
+        unitPrice: unitPrice !== undefined && Number.isFinite(unitPrice) ? unitPrice : previous.unitPrice,
       };
     });
   }, [setSaved, product]);

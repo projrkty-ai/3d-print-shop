@@ -92,7 +92,9 @@ describe.each(['en', 'pl'] as const)('%s localization', (language) => {
     const invalidStatus = await request(app).get('/api/orders?status=wrong')
       .set('Authorization', 'Bearer localization-test').expect(400);
     expect(invalidStatus.body.error).toContain('pending, paid, printing, shipped, delivered, cancelled');
-    const { t } = await import('./i18n');
+    const { t, tText } = await import('./i18n');
+    expect(tText('Order changed. Reload before retrying.')).toBe(language === 'pl'
+      ? 'Zamówienie zostało zmienione. Wczytaj je ponownie i spróbuj jeszcze raz.' : 'Order changed. Reload before retrying.');
     for (const key of ['duplicateColorIds', 'duplicatePlateIds', 'duplicatePartKeys', 'negativeConfigurationPrice', 'invalidPlateMeasurements'] as const) {
       expect(t(key)).toBe(expected[key]);
     }

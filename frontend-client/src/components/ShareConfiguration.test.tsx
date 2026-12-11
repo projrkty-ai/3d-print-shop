@@ -41,6 +41,30 @@ it('creates a link and explicitly restores a matching shared configuration', asy
   container.remove();
 });
 
+it('withdraws a link once the choices it contains have changed', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const product = createSeedProducts()[0];
+  const customization = defaultCustomization(product);
+  vi.spyOn(api, 'createSharedConfiguration').mockResolvedValue({ id: 'A'.repeat(43), expiresAt: '2026-01-01' });
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const render = (text: string, quantity: number) => act(async () => root.render(<MemoryRouter>
+    <ShareConfiguration productId={product.id} customization={{ ...customization, engravingText: text }} quantity={quantity} canShare onRestore={vi.fn()} />
+  </MemoryRouter>));
+  try {
+    await render('First', 1);
+    await act(async () => container.querySelector('button')!.click());
+    expect(container.querySelector('input')).not.toBeNull();
+    for (const [text, quantity] of [['Second', 1], ['First', 2]] as const) {
+      await render(text, quantity);
+      expect(container.querySelector('input')).toBeNull();
+      expect(container.textContent).toContain('Create a new link');
+    }
+    await render('First', 1);
+    expect(container.querySelector('input')).not.toBeNull();
+  } finally { await act(async () => root.unmount()); }
+});
+
 it('does not restore or rewrite a new route after navigating away during a request', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const product = createSeedProducts()[0];

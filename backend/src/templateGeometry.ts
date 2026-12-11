@@ -1,3 +1,4 @@
+import { tText } from './i18n';
 import type { Customization, Product } from './domain/types';
 import { configurationFeatureErrors } from '../../shared/domain/utils/productFeatures';
 import { HttpError } from './http';
@@ -6,9 +7,9 @@ type Point = [number, number, number];
 export type Triangle = [Point, Point, Point];
 
 export function organizerTriangles(product: Product, customization: Customization): Triangle[] {
-  if (!product.template || !customization.template) throw new HttpError(400, 'Choose an approved template.');
-  const errors = configurationFeatureErrors(product, customization);
-  if (errors.length) throw new HttpError(400, 'Invalid template configuration.', errors);
+  if (!product.template || !customization.template) throw new HttpError(400, tText('Choose an approved template.'));
+  const errors = configurationFeatureErrors(product, customization, undefined, tText);
+  if (errors.length) throw new HttpError(400, tText('Invalid template configuration.'), errors);
   const n = customization.template.compartments;
   const { widthMm: w, depthMm: d, heightMm: h } = product.model;
   const t = product.template.wallMm;

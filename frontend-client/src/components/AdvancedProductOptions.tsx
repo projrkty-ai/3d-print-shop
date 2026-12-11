@@ -30,7 +30,7 @@ export function AdvancedProductOptions({ product, customization, onChange }: {
     {product.template && <section className="card">
       <h2>{t('Parametric organizer')}</h2>
       <label>{t('Compartments')} <input type="number" min={product.template.minCompartments} max={product.template.maxCompartments}
-        value={customization.template?.compartments ?? product.template.minCompartments}
+        value={Number.isNaN(customization.template?.compartments) ? '' : customization.template?.compartments ?? product.template.minCompartments}
         onChange={(event) => onChange({ template: { version: product.template!.version, compartments: event.target.valueAsNumber } })} /></label>
       <p>{t('Geometry and material volume are generated from the shop-owned versioned template. Surface decoration requires manual workshop preparation.')}</p>
     </section>}
@@ -69,7 +69,7 @@ export function AdvancedProductOptions({ product, customization, onChange }: {
       </select></label>
       {customization.fitWith && (() => {
         const other = products.find((entry) => entry.id === customization.fitWith?.productId);
-        const errors = other ? componentFit(product, customization.dimensions, other, customization.fitWith.dimensions) : [t('Component unavailable.')];
+        const errors = other ? componentFit(product, customization.dimensions, other, customization.fitWith.dimensions, (message) => t(message)) : [t('Component unavailable.')];
         return errors.length ? <ul role="alert">{errors.map((error) => <li key={error}>{error}</li>)}</ul>
           : <p>{t('Within the shop-reviewed interface constraints.')} <Link to={`/product/${other!.id}`}>{t('Buy paired component separately')}</Link></p>;
       })()}

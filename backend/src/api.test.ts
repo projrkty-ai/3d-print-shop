@@ -86,6 +86,41 @@ describe('admin session', () => {
     expect(() => createApp({ db, adminToken: ' ' })).toThrow('ADMIN_TOKEN must not be empty.');
   });
 
+  it('never lets a live session cookie vouch for a wrong key', async () => {
+    const loggedIn = await request(app).post('/api/admin/login').send({ token: TOKEN }).expect(204);
+    const cookie = loggedIn.headers['set-cookie'][0].split(';')[0];
+    await request(app).get('/api/admin/session').set('Cookie', cookie).set('Authorization', 'Bearer wrong').expect(401);
+    await request(app).get('/api/admin/session').set('Cookie', cookie).set(admin).expect(204);
+  });
+
+  it('reports malformed requests as client errors instead of server failures', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const malformed = await request(app).get('/api/products/%E0').expect(400);
+    expect(malformed.body.error).toEqual(expect.any(String));
+    await request(app).post('/api/orders/preview').set('Content-Encoding', 'unknown')
+      .set('Content-Type', 'application/json').send('{}').expect(415);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it('limits wrong keys on every route without locking out signed-in administrators', async () => {
+    const loggedIn = await request(app).post('/api/admin/login').send({ token: TOKEN }).expect(204);
+    const cookie = loggedIn.headers['set-cookie'][0].split(';')[0];
+    const wrong = { Authorization: 'Bearer wrong' };
+    for (let i = 0; i < 10; i++) {
+      const path = ['/api/admin/session', '/api/orders'][i % 3];
+      if (path) await request(app).get(path).set(wrong).expect(401);
+      else await request(app).get('/api/products').set(wrong).expect(200);
+    }
+    const blocked = await request(app).get('/api/products').set(wrong).expect(429);
+    expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
+    await request(app).get('/api/admin/session').set(admin).expect(429);
+    await request(app).post('/api/admin/login').send({ token: TOKEN }).expect(429);
+    await request(app).get('/api/products').expect(200);
+    await request(app).get('/api/admin/session').set(admin).set('Cookie', cookie).expect(204);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+    await request(app).get('/api/admin/session').set(admin).expect(204);
+  });
+
   it('applies one login quota across case and slash variants without blocking CORS preflights', async () => {
     const isolated = createApp({ db, adminToken: TOKEN, allowedOrigins: ['https://admin.example'] });
     for (let i = 0; i < 10; i++) {
@@ -455,6 +490,67 @@ describe('products', () => {
   });
 });
 
+describe('repeated checkout', () => {
+  const key = 'K'.repeat(43);
+  const line = { productId: 'spiral-vase', quantity: 1, customization: spiralVase({ textureDataUrl: null }) };
+
+  it('returns the placed order and its tracking token instead of ordering twice', async () => {
+    const input = { ...await checkout([line]), checkoutKey: key };
+    const [first, concurrent] = await Promise.all([1, 2].map(() => request(app).post('/api/orders').send(input).expect(201)));
+    expect(concurrent.body).toEqual(first.body);
+    expect(first.body).not.toHaveProperty('changesIgnored');
+    expect(first.body).not.toHaveProperty('checkout');
+    await request(app).post('/api/orders/track').send({ number: first.body.number, token: first.body.trackingToken }).expect(200);
+
+    // Neither later catalog changes nor the shop's private records affect a retry.
+    await request(app).patch(`/api/orders/${first.body.id}`).set(admin).send({ revision: 1, adminNote: 'Private note' }).expect(200);
+    await db.products.updateOne({ id: 'spiral-vase' }, { $set: { published: false } });
+    const retry = await request(app).post('/api/orders').send(input).expect(201);
+    expect(retry.body).toMatchObject({ id: first.body.id, trackingToken: first.body.trackingToken, adminNote: '' });
+    const changed = await request(app).post('/api/orders').send({ ...input, customerNote: 'New note' }).expect(201);
+    expect(changed.body).toMatchObject({ id: first.body.id, changesIgnored: true });
+    expect(await db.orders.countDocuments()).toBe(1);
+
+    for (const path of ['/api/orders', '/api/orders?view=summary']) {
+      expect((await request(app).get(path).set(admin).expect(200)).body[0]).not.toHaveProperty('checkout');
+    }
+    expect((await request(app).get(`/api/orders/${first.body.id}`).set(admin).expect(200)).body).not.toHaveProperty('checkout');
+    expect(JSON.stringify(await db.orders.findOne({ id: first.body.id }))).not.toContain(key);
+  });
+
+  it('recovers across backend processes and still places separate orders for other or missing keys', async () => {
+    const input = { ...await checkout([line]), checkoutKey: key };
+    const other = createApp({ db: openDatabase(client.db('test')), adminToken: TOKEN });
+    const results = await Promise.all([app, other].map((server) => request(server).post('/api/orders').send(input).expect(201)));
+    expect(results[0].body.id).toBe(results[1].body.id);
+    expect(await db.orders.countDocuments()).toBe(1);
+    await request(app).post('/api/orders').send({ ...input, checkoutKey: 'L'.repeat(43) }).expect(201);
+    const { checkoutKey: _key, ...without } = input;
+    for (let i = 0; i < 2; i++) await request(app).post('/api/orders').send(without).expect(201);
+    expect(await db.orders.countDocuments()).toBe(4);
+    await request(app).post('/api/orders').send({ ...input, checkoutKey: 'guessable' }).expect(400);
+  });
+});
+
+describe('product ids', () => {
+  it('never gives a new product the id of a deleted one that was ordered, reviewed or shared', async () => {
+    const recreate = async () => {
+      const { body } = await request(app).post('/api/products').set(admin).send({ ...productBody(), name: 'Spiral Vase' }).expect(201);
+      await request(app).delete(`/api/products/${body.id}`).set(admin).expect(204);
+      return body.id as string;
+    };
+    await request(app).post('/api/orders').send(await checkout([
+      { productId: 'spiral-vase', quantity: 1, customization: spiralVase() }])).expect(201);
+    await request(app).delete('/api/products/spiral-vase').set(admin).expect(204);
+    expect(await recreate()).toBe('spiral-vase-2');
+    await db.orders.deleteMany({});
+    expect(await recreate()).toBe('spiral-vase');
+    await db.reviews.insertOne({ id: 'r', productId: 'spiral-vase', orderId: 'o', author: 'A', rating: 5, text: 'Nice',
+      status: 'approved', createdAt: '2026-01-01' });
+    expect(await recreate()).toBe('spiral-vase-2');
+  });
+});
+
 describe('orders', () => {
   it('validates order pagination and keeps all authenticated order responses uncacheable', async () => {
     for (const query of ['limit=1.5', 'limit=Infinity', 'limit=-1', 'limit=1&limit=2', 'search=one&search=two']) {
@@ -643,6 +739,13 @@ describe('orders', () => {
     expect([first, second, third].map((page) => page.headers['x-total-count'])).toEqual(['5', '5', '5']);
     expect([...first.body, ...second.body, ...third.body].map((item) => item.id))
       .toEqual(['order-0', 'order-1', 'order-2', 'order-3', 'order-4']);
+    const summary = await request(app).get('/api/orders?view=summary&limit=2').set(admin).expect(200);
+    expect(summary.body.map((order: Order) => order.id)).toEqual(first.body.map((order: Order) => order.id));
+    expect(summary.body[0]).not.toHaveProperty('workflow');
+    expect(summary.body[0]).not.toHaveProperty('trackingTokenHash');
+    expect(first.body[0].items[0]).toHaveProperty('customization');
+    expect(summary.body[0].items[0]).not.toHaveProperty('customization');
+    expect(summary.body[0].items[0]).toMatchObject({ quantity: first.body[0].items[0].quantity });
     await request(app).get('/api/orders?cursor=missing').set(admin).expect(400);
     expect(first.headers['cache-control']).toBe('private, no-store');
   });

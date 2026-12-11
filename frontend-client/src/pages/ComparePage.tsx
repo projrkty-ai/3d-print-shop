@@ -12,7 +12,9 @@ import { includedProductPlates } from '../utils/meshPlates';
 export function ComparePage() {
   const { products, load, reload } = useProducts();
   const [search, setSearch] = useSearchParams();
-  const ids = [...new Set((search.get('ids') ?? '').split(',').filter(Boolean))].slice(0, 3);
+  // Once products are known, ignore linked ones that are gone: they have no checkbox to free their slot.
+  const ids = [...new Set((search.get('ids') ?? '').split(',').filter(Boolean))]
+    .filter((id) => load.status !== 'ready' || products.some((product) => product.id === id && product.published)).slice(0, 3);
   const [dimensions, setDimensions] = useState({ widthMm: 100, depthMm: 100, heightMm: 100 });
   const [matchBox, setMatchBox] = useState(false);
   const selected = ids.flatMap((id) => {
@@ -38,7 +40,7 @@ export function ComparePage() {
         const desired = matchBox ? dimensions : scaleDimensions(product.model, dimensions.widthMm / product.model.widthMm);
         const configuration = { ...defaultCustomization(product), dimensions: desired };
         const error = validateDimensions(desired) || (!uniformDimensions(product.model, desired) ? t('Requested dimensions do not preserve this model’s proportions.') : null)
-          || configurationFeatureErrors(product, configuration)[0];
+          || configurationFeatureErrors(product, configuration, undefined, (message) => t(message))[0];
         const price = error ? null : calculatePrice(product, configuration);
         return <section className="card" key={product.id}>
           <h2><Link to={`/product/${product.id}`}>{product.name}</Link></h2>

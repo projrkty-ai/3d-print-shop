@@ -7,13 +7,14 @@ import { summarizeConfiguration } from './domain/utils/orderLines';
 import { calculatePrice } from './domain/utils/pricing';
 import { validateDimensions } from './domain/utils/sizing';
 import { customizationEngravingErrors } from './domain/utils/validation';
-import type { Collections } from './db';
+import { withoutOrderSecrets, type Collections, type OrderDocument } from './db';
 import { HttpError } from './http';
-import { t } from './i18n';
+import { t, tText } from './i18n';
 import { createPaymentPlaceholder } from './payments';
 import { validateTextureImages } from './textures';
 import { withCatalogMutation } from './catalogMutation';
 import { pinManufacturing, workflowOf } from './orderWorkflow';
+import type { ManufacturingAsset } from '../../shared/domain/orderWorkflow';
 import { configurationFeatureErrors } from '../../shared/domain/utils/productFeatures';
 import { canonicalJson, compareCodeUnits } from '../../shared/domain/utils/canonicalJson';
 
@@ -32,13 +33,14 @@ export function priceOrderItems(input: OrderInput, productsById: Map<string, Pro
       problems.push(`${label}: ${t('unavailable')}`);
       return [];
     }
-    const featureErrors = configurationFeatureErrors(product, line.customization, productsById);
+    // Normalizing first supplies omitted plates and drops options the product doesn't offer; template
+    // and component selections pass through unchanged, so unsupported ones are still rejected here.
+    const customization = normalizeCustomizationText(normalizeCustomization(product, line.customization));
+    const featureErrors = configurationFeatureErrors(product, customization, productsById, tText);
     if (featureErrors.length) {
       featureErrors.forEach((message) => problems.push(`${label}: ${message}`));
       return [];
     }
-    const normalized = normalizeCustomization(product, line.customization);
-    const customization = normalizeCustomizationText(normalized);
     const dimensionError = validateDimensions(customization.dimensions);
     const engravingErrors = customizationEngravingErrors(product, customization);
     if (dimensionError) problems.push(`${label}: ${dimensionError}`);
@@ -113,7 +115,39 @@ export async function createOrder(db: Collections, input: OrderInput, review?: (
   return withCatalogMutation(db, () => createPinnedOrder(db, input, review));
 }
 
+const sha256 = (value: string) => createHash('sha256').update(value);
+
+/**
+ * The customer's checkout key identifies retries and derives the tracking token: a repeated request can
+ * be answered with the same token although only its hash is stored.
+ */
+function checkoutIdentity({ checkoutKey, pricingDigest: _digest, ...request }: OrderInput) {
+  if (!checkoutKey) return { trackingToken: randomBytes(32).toString('base64url') };
+  return {
+    trackingToken: sha256(`tracking:${checkoutKey}`).digest('base64url'),
+    checkout: { keyHash: sha256(`checkout:${checkoutKey}`).digest('hex'), requestHash: sha256(canonicalJson(request)).digest('hex') },
+  };
+}
+type CheckoutIdentity = ReturnType<typeof checkoutIdentity>;
+
+/** The order an earlier attempt of this checkout placed, as that attempt would have reported it. */
+async function placedOrder(db: Collections, { checkout, trackingToken }: CheckoutIdentity): Promise<PlacedOrder | null> {
+  if (!checkout) return null;
+  const filter = { 'checkout.keyHash': checkout.keyHash };
+  const order: Order | null = await db.orders.findOne(filter, withoutOrderSecrets);
+  if (!order) return null;
+  const unchanged = await db.orders.countDocuments({ ...filter, 'checkout.requestHash': checkout.requestHash }, { limit: 1 });
+  // The shop may have worked on the order since; its notes and inspections stay private.
+  return { ...order, adminNote: '', workflow: newWorkflow(order), trackingToken, ...(!unchanged && { changesIgnored: true }) };
+}
+
+const newWorkflow = (order: Order) => ({ ...workflowOf({ ...order, workflow: undefined }), revision: 1, historyAvailable: true });
+
 async function createPinnedOrder(db: Collections, input: OrderInput, review?: (items: OrderItem[]) => void): Promise<PlacedOrder> {
+  // Before any validation: prices or products may have changed since the first attempt succeeded.
+  const identity = checkoutIdentity(input);
+  const placed = await placedOrder(db, identity);
+  if (placed) return placed;
   await validateTextureImages(input.items.map(({ customization }) => customization));
   input = normalizeCheckoutInput(input);
   const productsById = await orderProducts(db, input);
@@ -123,7 +157,7 @@ async function createPinnedOrder(db: Collections, input: OrderInput, review?: (i
     throw new HttpError(409, t('priceReviewChanged'));
   }
   review?.(pricedItems);
-  return persistPinnedOrder(db, input, pricedItems, total, productsById);
+  return persistPinnedOrder(db, input, pricedItems, total, productsById, identity);
 }
 
 function normalizeCheckoutInput(input: OrderInput): OrderInput {
@@ -148,20 +182,27 @@ function normalizeCheckoutInput(input: OrderInput): OrderInput {
   };
 }
 
+/** Lines of one order may share a pinned model, so each asset is deleted once. */
+async function deleteOrderAssets(db: Collections, items: OrderItem[]) {
+  const ids = new Set(items.flatMap((item) => item.manufacturing?.assets.map((asset) => asset.id) ?? []));
+  for (const id of ids) await db.orderAssets.delete(new ObjectId(id));
+}
+
 async function persistPinnedOrder(db: Collections, input: OrderInput, pricedItems: OrderItem[], total: number,
-  productsById: Map<string, Product>): Promise<PlacedOrder> {
+  productsById: Map<string, Product>, identity: CheckoutIdentity): Promise<PlacedOrder> {
   const items: OrderItem[] = [];
+  const pinnedModels = new Map<string, ManufacturingAsset>();
   try {
-    for (const item of pricedItems) items.push(await pinManufacturing(db, item, productsById.get(item.productId)!, productsById));
-  } catch (error) {
-    for (const item of items) for (const asset of item.manufacturing?.assets ?? []) {
-      await db.orderAssets.delete(new ObjectId(asset.id));
+    for (const item of pricedItems) {
+      items.push(await pinManufacturing(db, item, productsById.get(item.productId)!, productsById, pinnedModels));
     }
+  } catch (error) {
+    await deleteOrderAssets(db, items);
     throw error;
   }
 
   const now = new Date();
-  const trackingToken = randomBytes(32).toString('base64url');
+  const { trackingToken, checkout } = identity;
   const trackingTokenHash = createHash('sha256').update(trackingToken).digest('hex');
   const order: Order = {
     id: randomUUID(),
@@ -177,20 +218,22 @@ async function persistPinnedOrder(db: Collections, input: OrderInput, pricedItem
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
   };
-  order.workflow = { ...workflowOf(order), revision: 1, historyAvailable: true };
+  order.workflow = newWorkflow(order);
 
   // Order numbers are random; on the rare collision, draw another.
   for (let attempt = 0; ; attempt++) {
     order.number = orderNumber(now);
     try {
-      await db.orders.insertOne({ ...order, trackingTokenHash });
+      const document: OrderDocument = { ...order, trackingTokenHash, ...(checkout && { checkout }) };
+      await db.orders.insertOne(document);
       return { ...order, trackingToken };
     } catch (err) {
-      const duplicateNumber = err instanceof MongoServerError && err.code === 11000 && /number/.test(err.message);
+      const duplicateNumber = err instanceof MongoServerError && err.code === 11000 && !!err.keyPattern?.number;
       if (!duplicateNumber || attempt >= 5) {
-        for (const item of items) for (const asset of item.manufacturing?.assets ?? []) {
-          await db.orderAssets.delete(new ObjectId(asset.id));
-        }
+        await deleteOrderAssets(db, items);
+        // Another backend process handled the same checkout at the same moment.
+        const placed = err instanceof MongoServerError && err.code === 11000 ? await placedOrder(db, identity) : null;
+        if (placed) return placed;
         throw err;
       }
     }

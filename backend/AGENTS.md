@@ -41,7 +41,8 @@ credentials/customer data. Do not run `db:seed -- --reset`, prune uploads, or de
 database/Compose volume against existing data without explicit approval.
 
 `APP_LANGUAGE` selects `en` (default when unset) or `pl`; other values fail explicitly.
-Use the local typed `t` helper in `src/i18n.ts` for static client-facing messages.
+Use the local typed `t` helper in `src/i18n.ts` for static client-facing messages, or
+`tText` with an entry in `src/i18nText.ts` for fixed messages without parameters.
 Never translate identifiers, stored product/customer content or existing order snapshots.
 Vitest selects English independently of the app environment; localization tests also
 exercise Polish and invalid configuration.

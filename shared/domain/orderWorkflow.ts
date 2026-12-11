@@ -38,6 +38,7 @@ export interface RemakeJob {
   id: string; at: string; defectId?: string; inspectionId?: string; reason: string;
   specification: 'original' | 'approved-correction'; proofVersion?: number;
   proof?: OrderProof;
+  /** Without texture images; those stay on the ordered item and are included in the remake package. */
   items: OrderItem[]; status: 'pending' | 'printing' | 'passed' | 'failed' | 'fulfilled';
   history: { at: string; status: RemakeJob['status']; note: string }[];
 }
