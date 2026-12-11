@@ -145,7 +145,8 @@ applications must keep equal.
 - Dispose geometries, materials, textures and owned object URLs when replaced/unmounted.
   Do not create WebGL contexts per catalog card. Thumbnails prefer product photos, otherwise
   render actual geometry; preserve bounded caching, shared renderer cleanup and explicit
-  loading/error states.
+  loading/error states. Show 3D previews through `LazyProductPreview`, which keeps the page
+  usable without WebGL.
 - Use existing CSS/components, localized UI copy and accessible native controls. Labels must
   target inputs (including sliders), IDs/radio names must be unique across plates, and
   status/errors must remain perceivable without relying on color or the 3D canvas.

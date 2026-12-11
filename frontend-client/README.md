@@ -325,6 +325,9 @@ of open surfaces stay undecorated. When a plate holds several objects, each one 
 plate's text and picture on its own front. Customers cannot override the stored placement through
 checkout.
 
+When the browser cannot draw the 3D preview (e.g. WebGL is off), the product's silhouette in the
+chosen color and a short notice take its place; customizing and ordering still work.
+
 Cart items show a rendered picture of the configured print — the real model in the chosen
 colors with its engraving and texture, each plate of a set side by side at relative size —
 made off-screen with one shared WebGL context and cached. Parametric templates show the color swatch. It uses the item's own snapshot

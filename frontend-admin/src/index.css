@@ -529,6 +529,25 @@ code,
   cursor: grabbing;
 }
 
+/* Shown instead of the 3D view, e.g. in browsers without WebGL. */
+.preview--unavailable,
+.preview--unavailable:active {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  place-items: center;
+  padding: 3rem 1rem 1rem;
+  cursor: default;
+}
+
+.preview--unavailable .shape-icon {
+  height: 100%;
+}
+
+.preview--unavailable .preview__status {
+  position: static;
+}
+
 .preview__caption {
   position: absolute;
   top: 0.75rem;

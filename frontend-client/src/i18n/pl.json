@@ -822,5 +822,6 @@
   "Browse {site}": "Przeglądaj {site}",
   "Loading this week’s popular models…": "Wczytywanie popularnych modeli tego tygodnia…",
   "No popular models to show right now.": "Brak popularnych modeli do wyświetlenia.",
-  "Could not load the popular models.": "Nie udało się wczytać popularnych modeli."
+  "Could not load the popular models.": "Nie udało się wczytać popularnych modeli.",
+  "The 3D preview can’t be shown in this browser. Everything else on this page still works.": "Nie można wyświetlić podglądu 3D w tej przeglądarce. Pozostałe funkcje tej strony działają."
 }

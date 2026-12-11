@@ -1322,4 +1322,5 @@ export const pl = {
   "Cancelled or rejected": "Anulowane lub odrzucone",
   "Waiting for a price": "Oczekujące na wycenę",
   "Orders without a price are counted, but add nothing to the order value.": "Zamówienia bez ceny są liczone, ale nie zwiększają wartości zamówień.",
+  "The 3D preview can’t be shown in this browser. Everything else on this page still works.": "Nie można wyświetlić podglądu 3D w tej przeglądarce. Pozostałe funkcje tej strony działają.",
 } as const;
