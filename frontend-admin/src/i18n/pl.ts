@@ -639,4 +639,12 @@ export const pl = {
   "Use letters, numbers, spaces and basic punctuation (. , ! ? ' & - # @ : +) only.": "Używaj tylko liter, cyfr, spacji i podstawowych znaków interpunkcyjnych (. , ! ? ' & - # @ : +).",
   "{0} (copy)": "{0} (kopia)",
   "(unnamed)": "(bez nazwy)",
+  "Engraving measurements require positive dimensions and workshop evidence.": "Pomiary graweru wymagają dodatnich wymiarów i potwierdzenia z warsztatu.",
+  "Organizer templates need valid bounded compartments, measurable walls, and no uploaded mesh.": "Szablon organizera wymaga prawidłowego zakresu przegródek i grubości ścianek oraz nie może mieć wgranego modelu.",
+  "Material profiles require review date, evidence, limits and a finite temperature limit.": "Profil materiału wymaga daty weryfikacji, potwierdzenia, ograniczeń i limitu temperatury.",
+  "Component interfaces require an evidenced version and valid scale range.": "Interfejs komponentu wymaga potwierdzonej wersji i prawidłowego zakresu skali.",
+  "Publication requires an explicit rights review with designer, source, license version and authorization evidence.": "Publikacja wymaga weryfikacji praw z podaniem projektanta, źródła, wersji licencji i potwierdzenia zgody.",
+  "Prepared texture exceeds storage limits.": "Przygotowana tekstura przekracza limit rozmiaru.",
+  "Invalid texture adjustments.": "Nieprawidłowe ustawienia tekstury.",
+  "Texture dimensions exceed preparation limits.": "Wymiary tekstury przekraczają dopuszczalny limit.",
 } as const;

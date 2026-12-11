@@ -9,6 +9,14 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
+it('checks a typed key without the session cookie left in the browser', async () => {
+  const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
+  vi.stubGlobal('fetch', fetcher);
+  expect(await api.isValidAdminToken('wrong')).toBe(false);
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(fetcher.mock.calls[0][1].credentials).toBe('omit');
+});
+
 it('uses the tab memory token when session storage is blocked', async () => {
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
   setAdminToken('test-key');

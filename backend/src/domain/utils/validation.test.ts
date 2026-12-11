@@ -66,6 +66,13 @@ describe('validateProduct', () => {
     }
   });
 
+  it('accepts solid blocks whose rounded volume slightly exceeds their rounded box', () => {
+    const cube = { widthMm: 15, depthMm: 15, heightMm: 15, volumeCm3: 3.4 };
+    expect(validateProduct({ ...createSeedProducts()[0], model: cube }).filter((error) => error.includes('bounding box'))).toEqual([]);
+    expect(validateProduct({ ...createSeedProducts()[0], model: { ...cube, volumeCm3: 3.6 } })
+      .some((error) => error.includes('bounding box'))).toBe(true);
+  });
+
   it('catches a volume entered in mm³ instead of cm³', () => {
     const product = { ...createSeedProducts()[0], model: { widthMm: 100, depthMm: 100, heightMm: 100, volumeCm3: 95000 } };
     expect(validateProduct(product)).toEqual([

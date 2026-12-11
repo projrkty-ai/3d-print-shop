@@ -8,8 +8,8 @@ import { createSeedProducts } from '../data/seedProducts';
 import { defaultCustomization } from '../utils/customization';
 import { TrackOrderPage } from './TrackOrderPage';
 
-const { addItem, getProducts } = vi.hoisted(() => ({ addItem: vi.fn(), getProducts: vi.fn() }));
-vi.mock('../store/CartContext', () => ({ useCart: () => ({ addItem }) }));
+const { addItems, cartItems, getProducts } = vi.hoisted(() => ({ addItems: vi.fn(), cartItems: [] as unknown[], getProducts: vi.fn() }));
+vi.mock('../store/CartContext', () => ({ useCart: () => ({ items: cartItems, addItems }) }));
 vi.mock('../store/ProductsContext', () => ({ useProducts: () => ({ products: getProducts(), load: { status: 'ready' } }) }));
 
 afterEach(() => {
@@ -80,8 +80,15 @@ it('reorders the verified snapshot at current prices', async () => {
   const button = [...container.querySelectorAll('button')].find((item) => item.textContent === 'Add order to cart');
   await act(async () => button?.click());
   expect(reorder).toHaveBeenCalledWith('PF-123', 'A'.repeat(43));
-  expect(addItem).toHaveBeenCalledWith(expect.objectContaining({ productId: product.id, quantity: 2 }));
+  expect(addItems).toHaveBeenCalledWith([expect.objectContaining({ productId: product.id, quantity: 2 })]);
   expect(container.textContent).toContain('Items added to cart.');
+  addItems.mockClear();
+  cartItems.push(...Array.from({ length: 50 }, () => ({})));
+  await act(async () => button?.click());
+  cartItems.length = 0;
+  expect(addItems).not.toHaveBeenCalled();
+  expect(container.textContent).toContain('The cart cannot exceed 50 order lines.');
+  expect(container.textContent).not.toContain('Items added to cart.');
   await act(async () => root.unmount());
   container.remove();
 });

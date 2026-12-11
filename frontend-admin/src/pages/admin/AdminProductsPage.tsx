@@ -32,6 +32,8 @@ export function AdminProductsPage() {
       await action();
     } catch (err) {
       setError(`${product.name}: ${err instanceof ApiError ? [err.message, ...err.details].join(' ') : t("Something went wrong.")}`);
+      // Another session changed this product; without its new revision every retry would conflict again.
+      if (err instanceof ApiError && err.status === 409) await reload();
     } finally {
       setBusyId(null);
     }

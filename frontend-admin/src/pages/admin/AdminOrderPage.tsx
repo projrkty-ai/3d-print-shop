@@ -1,5 +1,5 @@
 import { t } from '../../i18n';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, ApiError } from '../../api/client';
 import { ConfigurationDetails, ItemSwatch } from '../../components/ConfiguredItem';
@@ -39,6 +39,14 @@ function OrderDetails({ order, onSaved }: { order: Order; onSaved: (order: Order
   const dirty = status !== order.status || adminNote !== order.adminNote || trackingUrl !== (order.trackingUrl ?? '');
   const { customer } = order;
 
+  /** Workflow responses carry the newest order: unedited fields follow it, so saving can't undo another admin's change. */
+  function adoptWorkflow(updated: Order) {
+    if (status === order.status) setStatus(updated.status);
+    if (adminNote === order.adminNote) setAdminNote(updated.adminNote);
+    if (trackingUrl === (order.trackingUrl ?? '')) setTrackingUrl(updated.trackingUrl ?? '');
+    onSaved(updated);
+  }
+
   async function save() {
     if (status !== order.status && !window.confirm(t(
       "Confirm status transition from {0} to {1}. {2} Paid is a manual operational status, not a payment confirmation.",
@@ -52,6 +60,7 @@ function OrderDetails({ order, onSaved }: { order: Order; onSaved: (order: Order
         ...(trackingUrl !== (order.trackingUrl ?? '') && { trackingUrl }),
       });
       onSaved(updated);
+      setAdminNote(updated.adminNote);
       setTrackingUrl(updated.trackingUrl ?? '');
       setStatus(updated.status);
       setCorrection(false);
@@ -232,7 +241,7 @@ function OrderDetails({ order, onSaved }: { order: Order; onSaved: (order: Order
           </section>
         </aside>
       </div>
-      <ProductionWorkflow order={order} onSaved={(updated) => { if (status === order.status) setStatus(updated.status); onSaved(updated); }} />
+      <ProductionWorkflow order={order} onSaved={adoptWorkflow} />
     </div>
   );
 }
@@ -246,6 +255,8 @@ function ProductionWorkflow({ order, onSaved }: { order: Order; onSaved: (order:
   const [days, setDays] = useState(w?.defectWindowDays ?? 30);
   const [description, setDescription] = useState('');
   const [proofImage, setProofImage] = useState<string | undefined>();
+  const [proofInput, setProofInput] = useState(0);
+  const proofFile = useRef<File | undefined>(undefined);
   const [line, setLine] = useState(0);
   const [unit, setUnit] = useState(1);
   const [failed, setFailed] = useState<string[]>([]);
@@ -261,6 +272,14 @@ function ProductionWorkflow({ order, onSaved }: { order: Order; onSaved: (order:
     setBusy(true); setMessage('');
     try {
       onSaved(await api.orderWorkflow(order.id, { ...action, revision: w?.revision ?? 0 }));
+      // Entries belong to the saved record; leaving them would attach them to the next unit, proof or remake.
+      if (action.action === 'proof') {
+        setDescription(''); setProofImage(undefined);
+        proofFile.current = undefined;
+        setProofInput((key) => key + 1);
+      } else if (action.action === 'inspection') { setFailed([]); setEvidence(''); }
+      else if (action.action === 'remake') { setOrigin(''); setReason(''); setCorrected(false); }
+      else if (action.action === 'remake-status' && (action.status === 'passed' || action.status === 'failed')) setEvidence('');
       setMessage(t('Workflow saved.'));
     } catch (error) { setMessage(error instanceof Error ? error.message : t('Could not save workflow.')); }
     finally { setBusy(false); }
@@ -272,7 +291,7 @@ function ProductionWorkflow({ order, onSaved }: { order: Order; onSaved: (order:
       const url = URL.createObjectURL(new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json' }));
       const link = document.createElement('a');
       link.href = url; link.download = `manufacturing-${order.number}${remakeId ? `-${remakeId}` : ''}.json`; link.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (error) { setMessage(error instanceof Error ? error.message : t('Package unavailable.')); }
     finally { setBusy(false); }
   }
@@ -309,11 +328,11 @@ function ProductionWorkflow({ order, onSaved }: { order: Order; onSaved: (order:
     <h3>{t('Personalization proof')}</h3>
     {currentProof && <div><p>{t('Version {0}: {1}', currentProof.version, currentProof.description)}</p>{currentProof.image && <img src={currentProof.image} alt={t('Personalization proof {0}', currentProof.version)} style={{ maxWidth: '100%' }} />}<p>{currentProof.decision ? <>{currentProof.decision.outcome === 'approved' ? t('Approved') : t('Correction requested')}: {currentProof.decision.comment ?? ''}</> : t('Awaiting verified guest decision')}</p></div>}
     <label className="field"><span>{t('Exact lettering / arrangement and instructions')}</span><textarea value={description} maxLength={5000} onChange={(e) => setDescription(e.target.value)} /></label>
-    <label className="field"><span>{t('Private proof image (PNG, JPEG or WebP; up to 5 MB)')}</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => {
-      const file = e.target.files?.[0]; setProofImage(undefined);
+    <label className="field"><span>{t('Private proof image (PNG, JPEG or WebP; up to 5 MB)')}</span><input key={proofInput} disabled={busy} type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => {
+      const file = e.target.files?.[0]; setProofImage(undefined); proofFile.current = file;
       if (!file) return;
       if (file.size > 5_000_000 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { setMessage(t('Choose a PNG, JPEG or WebP under 5 MB.')); return; }
-      const reader = new FileReader(); reader.onload = () => setProofImage(String(reader.result)); reader.readAsDataURL(file);
+      const reader = new FileReader(); reader.onload = () => { if (proofFile.current === file) setProofImage(String(reader.result)); }; reader.readAsDataURL(file);
     }} /></label>
     <button type="button" disabled={busy || !description.trim()} onClick={() => void act({ action: 'proof', description, image: proofImage })}>{t('Publish new proof version (invalidates approval)')}</button>
     <p className="muted">{t('Proof corrections never change the original items or agreed price. Commercial specification changes require separate agreement.')}</p>

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { MongoServerError, ObjectId, type Filter } from 'mongodb';
-import { t } from '../i18n';
+import { t, tText } from '../i18n';
 import type { Product } from '../domain/types';
 import { uniqueSlug } from '../domain/utils/ids';
 import { validateProduct } from '../domain/utils/validation';
@@ -103,6 +103,15 @@ export function productsRouter(db: Collections, { isAdmin, requireAdmin }: Admin
     res.json(product);
   });
 
+  /**
+   * Ids in use now or ever ordered, reviewed or shared. Reusing a deleted product's id would hand its
+   * reviews, and past customers' review and reorder rights, to an unrelated product.
+   */
+  const takenIds = async () => new Set<string>((await Promise.all([
+    db.products.distinct('id'), db.reviews.distinct('productId'),
+    db.orders.distinct('items.productId') as Promise<string[]>, db.sharedConfigurations.distinct('productId'),
+  ])).flat());
+
   /** The id is derived from the name and made unique; any id in the body is ignored. */
   router.post('/', requireAdmin, async (req, res) => withCatalogMutation(db, async () => {
     const input = productInput.parse(req.body);
@@ -114,7 +123,7 @@ export function productsRouter(db: Collections, { isAdmin, requireAdmin }: Admin
     if (product.template) product.model.volumeCm3 = templateVolumeCm3(product, product.template.minCompartments);
     assertValid(product);
     for (let attempt = 0; ; attempt++) {
-      product.id = uniqueSlug(input.name, await db.products.distinct('id'));
+      product.id = uniqueSlug(input.name, await takenIds());
       try {
         await db.products.insertOne({ ...product });
         break;
@@ -138,12 +147,12 @@ export function productsRouter(db: Collections, { isAdmin, requireAdmin }: Admin
         dimensions: { widthMm: product.model.widthMm, depthMm: product.model.depthMm, heightMm: product.model.heightMm },
       });
       if (canonicalJson(geometry(input)) !== canonicalJson(geometry(existing)) && input.template.version <= existing.template.version) {
-        throw new HttpError(400, 'Changing template geometry requires a new template version.');
+        throw new HttpError(400, tText('Changing template geometry requires a new template version.'));
       }
     }
     const revision = existing.revision ?? 1;
     if ((input.revision ?? (existing.revision === undefined ? 1 : 0)) !== revision) {
-      throw new HttpError(409, 'This product changed in another editor. Reload or explicitly reapply your edits.');
+      throw new HttpError(409, tText('This product changed in another editor. Reload or explicitly reapply your edits.'));
     }
     const product: Product = { ...input, revision: revision + 1, id: existing.id, createdAt: existing.createdAt, updatedAt: new Date().toISOString() };
     if (product.template) product.model.volumeCm3 = templateVolumeCm3(product, product.template.minCompartments);
@@ -153,7 +162,7 @@ export function productsRouter(db: Collections, { isAdmin, requireAdmin }: Admin
     }, product);
     if (matchedCount === 0) {
       if (!await db.products.findOne({ id: product.id }, withoutMongoId)) throw notFound('Product');
-      throw new HttpError(409, 'This product changed in another editor. Your draft has not been saved.');
+      throw new HttpError(409, tText('This product changed in another editor. Your draft has not been saved.'));
     }
     if (existing.mesh?.url !== product.mesh?.url) await releaseModelFile(db, existing.mesh?.url);
     res.json(product);

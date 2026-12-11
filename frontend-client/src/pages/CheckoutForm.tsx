@@ -2,8 +2,12 @@ import { t } from '../i18n';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api, ApiError } from '../api/client';
 import type { CartItem, Customer, PlacedOrder, PricingPreview } from '../types';
+import { checkoutKey, finishCheckout } from '../store/checkoutKey';
 import { formatPrice } from '../utils/pricing';
 import { canonicalJson } from '../../../shared/domain/utils/canonicalJson';
+
+/** The tracking code arrives only with this response, so closing the page before it would lose it. */
+const warnBeforeLeaving = (event: BeforeUnloadEvent) => event.preventDefault();
 
 interface Props {
   items: CartItem[];
@@ -38,6 +42,8 @@ export function CheckoutForm({ items, onPlaced, onCancel }: Props) {
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
+  /** The order may have been placed although its confirmation never arrived. */
+  const [uncertain, setUncertain] = useState(false);
   const [review, setReview] = useState<PricingPreview | null>(null);
   useEffect(() => { setReview(null); }, [items]);
 
@@ -49,6 +55,8 @@ export function CheckoutForm({ items, onPlaced, onCancel }: Props) {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
+    setUncertain(false);
+    let placing = false;
     const input = {
         customer: {
           ...customer,
@@ -65,9 +73,14 @@ export function CheckoutForm({ items, onPlaced, onCancel }: Props) {
         setSubmitting(false);
         return;
       }
-      const order = await api.createOrder({ ...input, pricingDigest: review.digest });
+      window.addEventListener('beforeunload', warnBeforeLeaving);
+      placing = true;
+      const order = await api.createOrder({ ...input, pricingDigest: review.digest, checkoutKey: checkoutKey() });
+      finishCheckout();
       onPlaced(order);
     } catch (err) {
+      window.removeEventListener('beforeunload', warnBeforeLeaving);
+      setUncertain(placing && (!(err instanceof ApiError) || err.status === 0 || err.status >= 500));
       if (err instanceof ApiError && err.status === 409) {
         setReview(null);
         try { setReview(await api.previewOrder(input)); }
@@ -79,6 +92,8 @@ export function CheckoutForm({ items, onPlaced, onCancel }: Props) {
       }
       setError(err instanceof ApiError ? err : new ApiError(0, t("Could not place the order.")));
       setSubmitting(false);
+    } finally {
+      window.removeEventListener('beforeunload', warnBeforeLeaving);
     }
   }
 
@@ -122,6 +137,7 @@ export function CheckoutForm({ items, onPlaced, onCancel }: Props) {
       {error && (
         <div className="banner banner--error" role="alert">
           <strong>{error.message}</strong>
+          {uncertain && <p>{t("Your order may already have been placed. Try again here: it won't be ordered twice, and you'll get your tracking code.")}</p>}
           {error.details.length > 0 && (
             <ul>
               {error.details.map((d) => (

@@ -1,14 +1,15 @@
 import { ENGRAVING_ALLOWED, MAX_ENGRAVING_LINES, PRINT_MAX_MM, PRINT_MIN_MM } from '../config';
-import type { Customization, DecorationLayout, EngravingLimits, Product } from '../types';
+import type { Customization, DecorationLayout, Dimensions, EngravingLimits, Product } from '../types';
 import { engravingCharCount, engravingLines } from './engraving';
 import { AXES, type Axis } from './sizing';
 import { customizationSurfaces } from './customization';
 import { startingPrice } from './pricing';
-import { productFeatureErrors } from './productFeatures';
+import { productFeatureErrors, type ProductFeatureMessage } from './productFeatures';
 
 export interface ValidationLabels {
   axisLabels: Record<Axis, string>;
   decorationLayoutErrors: (layout: DecorationLayout | undefined) => string[];
+  productFeatureError: (message: ProductFeatureMessage) => string;
   modelDimensionError: (label: string, min: number, max: number) => string;
   modelVolumeError: (volume: number, box: number) => string;
   colorNameError: (index: number) => string;
@@ -40,6 +41,13 @@ export interface ValidationLabels {
   engravingCharacters: string;
 }
 
+/**
+ * Largest volume a box of these dimensions can hold, allowing for how measurements are stored:
+ * sides rounded to 0.1 mm and volume to 0.1 cm³. Without it, solid blocks are rejected at random.
+ */
+const maxVolumeCm3 = (model: Dimensions, count = 1) =>
+  ((model.widthMm + 0.05) * (model.depthMm + 0.05) * (model.heightMm + 0.05) / 1000 + 0.05) * count + 1e-9;
+
 export function createValidation(labels: ValidationLabels) {
   const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
@@ -55,7 +63,7 @@ export function createValidation(labels: ValidationLabels) {
 
   /** Returns a list of human-readable problems; empty when the product can be saved. */
   function validateProduct(product: Product): string[] {
-    const errors: string[] = productFeatureErrors(product);
+    const errors: string[] = productFeatureErrors(product, labels.productFeatureError);
     errors.push(...labels.decorationLayoutErrors(product.decorationLayout));
     product.mesh?.plates.forEach((plate) => {
       errors.push(...labels.decorationLayoutErrors(plate.decorationLayout).map((message) => `${plate.name}: ${message}`));
@@ -90,7 +98,7 @@ export function createValidation(labels: ValidationLabels) {
       // A solid block filling the bounding box is the most a model can contain; more means a unit mix-up (mm³ vs cm³).
       const plateCount = product.mesh ? Math.max(1, product.mesh.selectedPlates.length) : 1;
       const boundingBoxCm3 = (model.widthMm * model.depthMm * model.heightMm * plateCount) / 1000;
-      if (model.volumeCm3 > boundingBoxCm3) {
+      if (model.volumeCm3 > maxVolumeCm3(model, plateCount)) {
         errors.push(
           labels.modelVolumeError(model.volumeCm3, boundingBoxCm3),
         );
@@ -128,9 +136,8 @@ export function createValidation(labels: ValidationLabels) {
       for (const plate of mesh.plates.filter((plate) => mesh.selectedPlates.includes(plate.id))) {
         if (!plate.model) continue;
         const model = plate.model;
-        const boundingBox = model.widthMm * model.depthMm * model.heightMm / 1000;
         if (AXES.some((axis) => !Number.isFinite(model[axis]) || model[axis] <= 0 || model[axis] > PRINT_MAX_MM)
-          || !Number.isFinite(model.volumeCm3) || model.volumeCm3 <= 0 || model.volumeCm3 > boundingBox) {
+          || !Number.isFinite(model.volumeCm3) || model.volumeCm3 <= 0 || model.volumeCm3 > maxVolumeCm3(model)) {
           errors.push(`${plate.name}: ${labels.invalidPlateMeasurements}`);
         }
       }

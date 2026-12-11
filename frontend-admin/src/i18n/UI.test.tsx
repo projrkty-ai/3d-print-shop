@@ -37,7 +37,7 @@ beforeEach(() => {
   request = vi.fn<typeof fetch>(async (url, options) => {
     if (String(url).endsWith('/admin/session')) return new Response(null, { status: 401 });
     if (String(url).includes('/orders/')) return Response.json({ ...order, ...(options?.method === 'PATCH' ? JSON.parse(String(options.body)) : {}) });
-    if (String(url).endsWith('/orders')) return Response.json([order]);
+    if (new URL(String(url), 'http://admin.test').pathname.endsWith('/orders')) return Response.json([order]);
     if (options?.method === 'PUT') return Response.json({ ...product, ...JSON.parse(String(options.body)) });
     return Response.json([product]);
   });

@@ -276,9 +276,16 @@ export interface Order {
   updatedAt: string;
 }
 
+/** An order as listed with `view=summary`: no configurations, textures or workflow records. */
+export interface OrderSummary extends Omit<Order, 'items' | 'workflow'> {
+  items: Omit<OrderItem, 'customization' | 'manufacturing'>[];
+}
+
 export interface PlacedOrder extends Order {
   /** Shown once at checkout; required for guest tracking. */
   trackingToken: string;
+  /** This checkout key had already placed this order, from details that differ from the ones just sent. */
+  changesIgnored?: true;
 }
 
 export interface TrackedOrder {
@@ -330,6 +337,8 @@ export interface OrderInput {
   items: { productId: string; customization: Customization; quantity: number; batchId?: string }[];
   customerNote?: string;
   pricingDigest?: string;
+  /** Random secret (32 bytes, base64url) repeated on every retry, so one checkout places at most one order. */
+  checkoutKey?: string;
 }
 
 export interface PricingPreview {

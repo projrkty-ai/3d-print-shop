@@ -34,6 +34,9 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     res.status(413).json({ error: t('tooLarge') });
   } else if (err?.type === 'entity.parse.failed') {
     res.status(400).json({ error: t('invalidJson') });
+  } else if (Number.isInteger(err?.status) && err.status >= 400 && err.status < 500) {
+    // Client mistakes reported by Express itself, e.g. a malformed %-escape or an unsupported encoding.
+    res.status(err.status).json({ error: t('invalidRequest') });
   } else {
     console.error(err);
     res.status(500).json({ error: t('internalError') });

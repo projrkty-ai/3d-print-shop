@@ -92,6 +92,8 @@ Fixtures and seed data support tests; runtime products and model files come from
 - Drafts use `printforge.productDraft:<id>`, version 1; cart uses `printforge.cart`.
   Preserve state per product across navigation, reload and adding to cart, including
   quantity and every plate's texture. Never restore the transient "added" success message.
+- The last placed order's tracking code stays in `sessionStorage` (`printforge.lastOrder`) until
+  the customer confirms saving it; never move it to `localStorage`.
 - Validate persisted data, normalize obsolete product choices, and preserve invalid text
   for correction. Cleared dimensions are `NaN` in memory and `null` in saved JSON; maintain
   that round trip. Evolve draft formats with explicit migration/version handling.

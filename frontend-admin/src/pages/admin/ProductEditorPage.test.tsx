@@ -271,6 +271,24 @@ describe('admin decoration placement', () => {
     expect(updateProduct).not.toHaveBeenCalled();
   });
 
+  it('discards later edits back to the reloaded server version and drops blank finishes on save', async () => {
+    product.revision = 7;
+    product.materialProfile = { name: 'PLA', reviewedAt: '2026-11-28', evidence: 'datasheet', limitations: 'Decorative',
+      maxTemperatureC: 50, outdoor: false, finishes: ['matte ', ''] };
+    vi.spyOn(api, 'getProduct').mockResolvedValue({ ...product, name: 'Server name', revision: 8 });
+    updateProduct.mockRejectedValueOnce(new ApiError(409, 'Revision conflict'));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await renderEditor();
+    await change('Name', 'Local name');
+    await click('Save product');
+    await click('Reload server version');
+    await change('Name', 'Another edit');
+    await click('Discard unsaved changes');
+    expect(control('Name').value).toBe('Server name');
+    await click('Save product');
+    expect(updateProduct.mock.calls[1]?.[1]).toMatchObject({ name: 'Server name', revision: 8, materialProfile: { finishes: ['matte'] } });
+  });
+
   it('preserves all structured metadata, including per-plate measurements, through reanalysis and save', async () => {
     product.engravingRegion = { widthMm: 50, heightMm: 20, minLetterMm: 2, evidence: 'Measured', blocking: false };
     product.mesh!.plates[0].engravingRegion = { ...product.engravingRegion, widthMm: 30 };

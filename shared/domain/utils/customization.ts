@@ -82,6 +82,22 @@ export interface CustomizationRepair {
 export function normalizeCustomizationWithReport(product: Product, input: Customization) {
   const customization = normalizeCustomization(product, input);
   const changes: CustomizationRepair[] = [];
+  // A selection the shop no longer offers has no control to change it, so it would block ordering forever.
+  const { template } = product;
+  if (template && input.template?.version !== template.version) {
+    const previous = input.template?.compartments;
+    const compartments = Math.min(template.maxCompartments, Math.max(template.minCompartments,
+      Number.isInteger(previous) ? previous! : template.minCompartments));
+    customization.template = { version: template.version, compartments };
+    changes.push({ plateId: null, field: 'template', before: previous === undefined ? null : String(previous), after: String(compartments) });
+  } else if (!template && input.template) {
+    delete customization.template;
+    changes.push({ plateId: null, field: 'template', before: String(input.template.compartments), after: null });
+  }
+  if (!product.component && input.fitWith) {
+    delete customization.fitWith;
+    changes.push({ plateId: null, field: 'fitWith', before: input.fitWith.productId, after: null });
+  }
   const compare = (before: SurfaceCustomization, after: SurfaceCustomization, plateId: string | null) => {
     for (const field of ['colorId', 'engravingText', 'engravingFont', 'engravingColorId', 'textureDataUrl'] as const) {
       if (before[field] !== after[field]) changes.push({
@@ -126,6 +142,9 @@ export function copyPlateAppearance(
       patch.colorId = source.colorId;
       const keys = new Set(plateParts(product, plate).map((part) => part.key));
       patch.partColors = { ...customization.plates[id].partColors };
+      // Shared parts left in their file color on the source return to it on the target too.
+      const sourcePlate = plates.find((entry) => entry.id === sourceId);
+      for (const part of sourcePlate?.parts ?? []) delete patch.partColors[part.key];
       for (const [key, color] of Object.entries(source.partColors)) {
         if (keys.has(key)) patch.partColors[key] = color;
         else incompatible.push({ plateId: id, partKey: key });
@@ -188,7 +207,8 @@ export function configuredItemSurfaces(item: ConfiguredItem): ConfiguredItemSurf
   const plates = item.plates?.length ? item.plates : [];
   if (plates.length > 0) {
     return plates.map((plate) => {
-      const choices = item.customization.plates[String(plate.id)];
+      // Orders placed before plates had their own appearance share the item's choices.
+      const choices = item.customization.plates?.[String(plate.id)] ?? item.customization;
       return {
         plate,
         appearance: plate.appearance ?? rootAppearance,

@@ -1,3 +1,4 @@
+import { tText } from './i18n';
 import type { Triangle } from './templateGeometry';
 import type { Dimensions } from './domain/types';
 import { HttpError } from './http';
@@ -6,16 +7,16 @@ export function stlTriangles(data: Buffer): Triangle[] {
   const vertices: number[] = [];
   if (data.length >= 84 && data.readUInt32LE(80) * 50 + 84 === data.length) {
     const count = data.readUInt32LE(80);
-    if (!count || count > 500_000) throw new HttpError(400, 'AR requires a model with 1 to 500,000 triangles.');
+    if (!count || count > 500_000) throw new HttpError(400, tText('AR requires a model with 1 to 500,000 triangles.'));
     for (let i = 0; i < count; i++) for (let j = 0; j < 9; j++) vertices.push(data.readFloatLE(84 + i * 50 + 12 + j * 4));
   } else {
     for (const match of data.toString('utf8').matchAll(/\bvertex\s+([+\-\d.eE]+)\s+([+\-\d.eE]+)\s+([+\-\d.eE]+)/g)) {
       vertices.push(Number(match[1]), Number(match[2]), Number(match[3]));
-      if (vertices.length > 4_500_000) throw new HttpError(400, 'AR model is too complex.');
+      if (vertices.length > 4_500_000) throw new HttpError(400, tText('AR model is too complex.'));
     }
   }
   if (!vertices.length || vertices.length % 9 || vertices.some((value) => !Number.isFinite(value))) {
-    throw new HttpError(400, 'The STL contains invalid geometry.');
+    throw new HttpError(400, tText('The STL contains invalid geometry.'));
   }
   const result: Triangle[] = [];
   for (let i = 0; i < vertices.length; i += 9) result.push([
@@ -40,12 +41,14 @@ export function trueScaleGlb(triangles: Triangle[], dimensions: Dimensions): Buf
   for (const triangle of triangles) for (const point of triangle) point.forEach((value, axis) => {
     min[axis] = Math.min(min[axis], value); max[axis] = Math.max(max[axis], value);
   });
-  if (max.some((value, axis) => value <= min[axis])) throw new HttpError(400, 'AR requires a three-dimensional model.');
+  if (max.some((value, axis) => value <= min[axis])) throw new HttpError(400, tText('AR requires a three-dimensional model.'));
   const target = [dimensions.widthMm, dimensions.heightMm, dimensions.depthMm].map((value) => value / 1000);
-  const factor = target[0] / (max[0] - min[0]);
+  // Scale by the longest side: its 0.1 mm rounding is the smallest relative error.
+  const longest = target.indexOf(Math.max(...target));
+  const factor = target[longest] / (max[longest] - min[longest]);
   const extents = max.map((value, axis) => (value - min[axis]) * factor);
   if (extents.some((value, axis) => Math.abs(value - target[axis]) > 0.0002)) {
-    throw new HttpError(400, 'Model measurements do not match the approved dimensions. AR cannot stretch the mesh to invent a fit.');
+    throw new HttpError(400, tText('Model measurements do not match the approved dimensions. AR cannot stretch the mesh to invent a fit.'));
   }
   const binary = Buffer.alloc(triangles.length * 9 * 4);
   let offset = 0;

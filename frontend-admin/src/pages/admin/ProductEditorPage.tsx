@@ -322,7 +322,10 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
         setDraft((current) => ({ ...current, mesh }));
         setPendingModelFile(null);
       }
-      const body = toProductBody({ ...pricingDraft, mesh, name: draft.name.trim(), revision: productRevision(base) });
+      const materialProfile = draft.materialProfile && {
+        ...draft.materialProfile, finishes: draft.materialProfile.finishes.map((finish) => finish.trim()).filter(Boolean),
+      };
+      const body = toProductBody({ ...pricingDraft, ...(materialProfile && { materialProfile }), mesh, name: draft.name.trim(), revision: productRevision(base) });
       const saved = isNew ? await createProduct(body) : await updateProduct(draft.id, body);
       if (!mounted.current) return;
       removeRecovery();
@@ -451,7 +454,9 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
         </div>}
         {dirty && <button type="button" className="btn btn--ghost" disabled={editingBusy} onClick={() => {
           if (!window.confirm(t('Discard all unsaved product changes?'))) return;
-          setDraft(structuredClone(initial)); setBase(structuredClone(initial));
+          // A reloaded server version is newer than the product this page opened with.
+          const latest = productRevision(base) > productRevision(initial) ? base : initial;
+          setDraft(structuredClone(latest)); setBase(structuredClone(latest));
           setPendingModelFile(null); setReselectModel(null); setConflict(null); setErrors([]);
           resetModelSession();
           removeRecovery(); setRecovery(null);
@@ -553,7 +558,10 @@ function ProductEditor({ initial, isNew }: { initial: Product; isNew: boolean })
                     onChange={(e) => set('imageUrl', e.target.value)}
                   />
                   <div className="image-field__actions">
-                    <label className="btn btn--small btn--ghost">{t("Upload")}<input disabled={imageBusy} type="file" accept="image/*" hidden onChange={(e) => void handleImage(e.target.files?.[0])} />
+                    <label className="btn btn--small btn--ghost">{t("Upload")}<input disabled={imageBusy} type="file" accept="image/*" hidden onChange={(e) => {
+                      void handleImage(e.target.files?.[0]);
+                      e.target.value = '';
+                    }} />
                     </label>
                     {draft.imageUrl && (
                       <button disabled={imageBusy} type="button" className="btn btn--small btn--ghost btn--danger" onClick={() => set('imageUrl', '')}>{t("Remove")}</button>

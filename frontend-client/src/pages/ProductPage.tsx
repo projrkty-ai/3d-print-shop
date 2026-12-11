@@ -79,9 +79,11 @@ function ProductConfigurator({ product, editing }: { product: Product; editing?:
   });
   const dimensionError = validateDimensions(customization.dimensions);
   const engravingErrors = customizationEngravingErrors(product, customization);
-  const advancedErrors = configurationFeatureErrors(product, customization, new Map(products.map((entry) => [entry.id, entry])));
+  const advancedErrors = configurationFeatureErrors(product, customization, new Map(products.map((entry) => [entry.id, entry])), (message) => t(message));
   // No price while the size is invalid (e.g. a field is empty or over the build volume).
-  const breakdown = dimensionError ? null : calculatePrice(product, customization);
+  const calculated = dimensionError ? null : calculatePrice(product, customization);
+  // Unfinished fields, such as a cleared compartment count, have no price yet.
+  const breakdown = calculated && Number.isFinite(calculated.unitPrice) ? calculated : null;
   // Keep the preview steady while the customer is mid-way through typing a size.
   const shownDimensions = nearestPrintable(product.model, customization.dimensions);
   const scale = previewScale(product.model, shownDimensions);

@@ -21,5 +21,5 @@ it('loads subsequent order pages with the original filters', async () => {
   const fetch = vi.fn().mockResolvedValueOnce(Response.json(first)).mockResolvedValueOnce(Response.json([{ id: 'last' }]));
   vi.stubGlobal('fetch', fetch);
   expect(await api.listOrders('pending', 'test')).toHaveLength(501);
-  expect(fetch.mock.calls[1][0]).toBe('/api/orders?status=pending&search=test&cursor=order-499');
+  expect(fetch.mock.calls[1][0]).toBe('/api/orders?view=summary&status=pending&search=test&cursor=order-499');
 });

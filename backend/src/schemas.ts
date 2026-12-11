@@ -27,7 +27,7 @@ export const productListQuery = z.object({
 
 export const orderListQuery = z.object({
   limit: listLimit(500), cursor: id.optional(), search: shortText(200).optional(),
-  status: z.enum(ORDER_STATUSES).optional(),
+  status: z.enum(ORDER_STATUSES).optional(), view: z.literal('summary').optional(),
 });
 
 const meshPart = z.object({ key: z.string().max(200), name: shortText(80), fileColor: hexColor });
@@ -189,6 +189,7 @@ export const orderInput = z.object({
     .max(50),
   customerNote: z.string().trim().max(1000).optional(),
   pricingDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  checkoutKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
 }) satisfies z.ZodType<OrderInput>;
 
 /** Body of PATCH /api/orders/:id — what an admin may change after an order is placed. */

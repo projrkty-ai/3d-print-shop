@@ -14,6 +14,7 @@ let container: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -21,6 +22,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -37,6 +39,9 @@ it('distinguishes an empty shop from filters that match no orders', async () => 
     setter.call(search, 'nobody@example.test');
     search.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  expect(listOrders).toHaveBeenCalledTimes(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+  expect(listOrders).toHaveBeenCalledTimes(2);
   expect(listOrders).toHaveBeenLastCalledWith(undefined, 'nobody@example.test');
   expect(container.textContent).toContain('No orders match your search.');
   expect(container.textContent).not.toContain('No orders yet.');
@@ -44,6 +49,7 @@ it('distinguishes an empty shop from filters that match no orders', async () => 
   await act(async () => {
     setter.call(search, '');
     search.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(300);
   });
   const status = container.querySelector<HTMLSelectElement>('select')!;
   await act(async () => {

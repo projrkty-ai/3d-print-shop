@@ -4,13 +4,21 @@ import type { ModeratedReview, Order, Product, SharedConfiguration } from './dom
 import { withCatalogMutation } from './catalogMutation';
 
 const productsOf = (db: Db) => db.collection<Product>('products');
-export type OrderDocument = Order & { trackingTokenHash?: string };
+export type OrderDocument = Order & {
+  trackingTokenHash?: string;
+  /** Recognizes retries of the checkout that placed this order. */
+  checkout?: { keyHash: string; requestHash: string };
+};
 const ordersOf = (db: Db) => db.collection<OrderDocument>('orders', { ignoreUndefined: true });
 export type ReviewDocument = ModeratedReview & { orderId: string };
 
 /** Documents carry their own string `id`; Mongo's `_id` never leaves the server. */
 export const withoutMongoId = { projection: { _id: 0 } } as const;
-export const withoutOrderSecrets = { projection: { _id: 0, trackingTokenHash: 0 } } as const;
+export const withoutOrderSecrets = { projection: { _id: 0, trackingTokenHash: 0, checkout: 0 } } as const;
+/** Lists don't show configurations, and uploaded textures make each order several megabytes. */
+export const orderSummary = { projection: {
+  ...withoutOrderSecrets.projection, workflow: 0, 'items.customization': 0, 'items.manufacturing': 0,
+} } as const;
 
 export function openDatabase(db: Db) {
   return {
@@ -31,6 +39,7 @@ export async function ensureIndexes({ products, orders, reviews, sharedConfigura
     products.createIndex({ id: 1 }, { unique: true }),
     orders.createIndex({ id: 1 }, { unique: true }),
     orders.createIndex({ number: 1 }, { unique: true }),
+    orders.createIndex({ 'checkout.keyHash': 1 }, { unique: true, partialFilterExpression: { 'checkout.keyHash': { $exists: true } } }),
     orders.createIndex({ createdAt: -1 }),
     orders.createIndex({ createdAt: -1, id: 1 }),
     orders.createIndex({ status: 1, createdAt: -1 }),

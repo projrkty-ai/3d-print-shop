@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api/client';
 import { LOCALE, t } from '../i18n';
 import { Link } from 'react-router';
@@ -26,13 +26,22 @@ export function TrackOrderPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [reordered, setReordered] = useState(false);
-  const [comment, setComment] = useState('');
+  const [proofComment, setProofComment] = useState('');
+  const [defectComment, setDefectComment] = useState('');
   const [defectLine, setDefectLine] = useState(0);
   const [defectUnit, setDefectUnit] = useState(1);
   const [defectEvidence, setDefectEvidence] = useState<string | undefined>();
+  const [evidenceInput, setEvidenceInput] = useState(0);
+  const evidenceFile = useRef<File | undefined>(undefined);
   const [workflowMessage, setWorkflowMessage] = useState('');
-  const { addItem } = useCart();
+  const { items: cartItems, addItems } = useCart();
   const { products, load } = useProducts();
+
+  function resetDefectForm() {
+    setDefectLine(0); setDefectUnit(1); setDefectComment(''); setDefectEvidence(undefined);
+    evidenceFile.current = undefined;
+    setEvidenceInput((key) => key + 1);
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -40,6 +49,9 @@ export function TrackOrderPage() {
     setError('');
     setOrder(null);
     setReordered(false);
+    setProofComment('');
+    setWorkflowMessage('');
+    resetDefectForm();
     try {
       setOrder(await api.trackOrder(number.trim(), token.trim()));
     } catch (err) {
@@ -62,8 +74,11 @@ export function TrackOrderPage() {
         setError(t('Some items or options have changed or are unavailable. Please configure the products again.'));
         return;
       }
-
-      prepared.forEach((item) => addItem(item));
+      if (cartItems.length + prepared.length > 50) {
+        setError(t('The cart cannot exceed 50 order lines. Remove items or reduce this batch.'));
+        return;
+      }
+      addItems(prepared);
       setReordered(true);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t('Could not prepare the reorder.'));
@@ -78,7 +93,8 @@ export function TrackOrderPage() {
     try {
       const workflow = await api.orderWorkflow(number.trim(), token.trim(), { ...action, revision: order.workflow.revision });
       setOrder({ ...order, workflow });
-      setComment(''); setDefectEvidence(undefined);
+      if (action.action === 'proof') setProofComment('');
+      else resetDefectForm();
       setWorkflowMessage(t('Your response has been recorded.'));
     } catch (err) {
       setError(err instanceof Error ? err.message : t('Could not record your response.'));
@@ -120,11 +136,11 @@ export function TrackOrderPage() {
               ? <p>{t('Your decision for this exact version:')} {t(proof.decision.outcome)} {proof.decision.comment}</p>
               : <>
                 <p>{t('Review the exact lettering and image arrangement. Approval applies only to this version; a replacement requires new approval. A correction request does not change the agreed items or price.')}</p>
-                <label className="field"><span>{t('Comment / requested correction')}</span><textarea disabled={busy} maxLength={5000} value={comment} onChange={(e) => setComment(e.target.value)} /></label>
+                <label className="field"><span>{t('Comment / requested correction')}</span><textarea disabled={busy} maxLength={5000} value={proofComment} onChange={(e) => setProofComment(e.target.value)} /></label>
                 <button type="button" className="btn btn--primary" disabled={busy} onClick={() => {
-                  if (window.confirm(t('Approve personalization proof version {value0}?', { value0: proof.version }))) void workflowAction({ action: 'proof', version: proof.version, outcome: 'approved', comment });
+                  if (window.confirm(t('Approve personalization proof version {value0}?', { value0: proof.version }))) void workflowAction({ action: 'proof', version: proof.version, outcome: 'approved', comment: proofComment });
                 }}>{t('Approve this proof version')}</button>
-                <button type="button" className="btn btn--ghost" disabled={busy || !comment.trim()} onClick={() => void workflowAction({ action: 'proof', version: proof.version, outcome: 'correction', comment })}>{t('Request correction')}</button>
+                <button type="button" className="btn btn--ghost" disabled={busy || !proofComment.trim()} onClick={() => void workflowAction({ action: 'proof', version: proof.version, outcome: 'correction', comment: proofComment })}>{t('Request correction')}</button>
               </>}
           </section>}
           {order.workflow?.proofRequired && !proof && <p>{t('Production is waiting for the shop to prepare a personalization proof.')}</p>}
@@ -137,14 +153,14 @@ export function TrackOrderPage() {
             {order.status === 'delivered' && order.workflow.defectDeadline && Date.now() <= Date.parse(order.workflow.defectDeadline) ? <>
               <label className="field"><span>{t('Item')}</span><select disabled={busy} value={defectLine} onChange={(e) => { setDefectLine(Number(e.target.value)); setDefectUnit(1); }}>{order.items.map((item, index) => <option key={index} value={index}>{item.productName}</option>)}</select></label>
               <label className="field"><span>{t('Unit number')}</span><input disabled={busy} type="number" min={1} max={order.items[defectLine]?.quantity ?? 1} value={defectUnit} onChange={(e) => setDefectUnit(Number(e.target.value))} /></label>
-              <label className="field"><span>{t('Describe the defect')}</span><textarea disabled={busy} maxLength={5000} value={comment} onChange={(e) => setComment(e.target.value)} /></label>
-              <label className="field"><span>{t('Private evidence image (PNG, JPEG, WebP; up to 5 MB)')}</span><input disabled={busy} type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => {
-                const file = e.target.files?.[0]; setDefectEvidence(undefined);
+              <label className="field"><span>{t('Describe the defect')}</span><textarea disabled={busy} maxLength={5000} value={defectComment} onChange={(e) => setDefectComment(e.target.value)} /></label>
+              <label className="field"><span>{t('Private evidence image (PNG, JPEG, WebP; up to 5 MB)')}</span><input key={evidenceInput} disabled={busy} type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => {
+                const file = e.target.files?.[0]; setDefectEvidence(undefined); evidenceFile.current = file;
                 if (!file) return;
                 if (file.size > 5_000_000 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { setError(t('Choose an image under 5 MB.')); return; }
-                const reader = new FileReader(); reader.onload = () => setDefectEvidence(String(reader.result)); reader.readAsDataURL(file);
+                const reader = new FileReader(); reader.onload = () => { if (evidenceFile.current === file) setDefectEvidence(String(reader.result)); }; reader.readAsDataURL(file);
               }} /></label>
-              <button type="button" disabled={busy || !comment.trim()} className="btn btn--primary" onClick={() => void workflowAction({ action: 'defect', line: defectLine, unit: defectUnit, comment, evidence: defectEvidence })}>{t('Submit private defect report')}</button>
+              <button type="button" disabled={busy || !defectComment.trim()} className="btn btn--primary" onClick={() => void workflowAction({ action: 'defect', line: defectLine, unit: defectUnit, comment: defectComment, evidence: defectEvidence })}>{t('Submit private defect report')}</button>
             </> : <p>{t('The reporting window is closed.')}</p>}
             <ul>{order.workflow.defects.map((d) => <li key={d.id}>{t('{value0}: item {value1}, unit {value2}', {
               value0: new Date(d.at).toLocaleString(LOCALE), value1: d.line + 1, value2: d.unit,
