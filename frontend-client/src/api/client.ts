@@ -94,6 +94,9 @@ export const api = {
   /** Searches Thingiverse, Printables and MakerWorld through the shop's server. */
   searchModels: (query: string, cursor?: string | null, signal?: AbortSignal) =>
     request<ModelSearchResponse>('GET', `/model-search?${new URLSearchParams({ q: query, ...(cursor && { cursor }) })}`, undefined, signal),
+  /** This week's most popular models on the same sites. */
+  popularModels: (cursor?: string | null, signal?: AbortSignal) =>
+    request<ModelSearchResponse>('GET', `/model-search/popular${cursor ? `?${new URLSearchParams({ cursor })}` : ''}`, undefined, signal),
   /** A project with its files, by a link to its model page or by source and id. */
   getProject: (ref: ProjectRef | { url: string }, signal?: AbortSignal) =>
     request<ProjectDetails>('GET', `/model-search/project?${new URLSearchParams('url' in ref ? { url: ref.url } : { source: ref.source, id: ref.id })}`, undefined, signal),

@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { t } from '../i18n';
 import { HttpError } from '../http';
@@ -37,6 +37,12 @@ function decodeCursor(value: unknown): SearchCursor | undefined {
 /** JSON answer: one page of unified results plus `nextCursor` for "load more" (null at the end). */
 export type ModelSearchResponse = Omit<ModelSearchPage, 'next'> & { nextCursor: string | null };
 
+/** Sends one page of a search or of the popular models, with its cursor encoded. */
+function sendPage(res: Response, { next, ...page }: ModelSearchPage) {
+  const body: ModelSearchResponse = { ...page, nextCursor: next ? encodeCursor(next) : null };
+  res.set('Cache-Control', 'private, max-age=300').json(body);
+}
+
 /** Public: customers search Thingiverse, Printables and MakerWorld through the shop's server. */
 export function modelSearchRouter(modelSearch: ModelSearch) {
   const router = Router();
@@ -60,13 +66,16 @@ export function modelSearchRouter(modelSearch: ModelSearch) {
     }
   });
 
+  /** The most popular models of the last 7 days on the same sites, paged like the search. */
+  router.get('/popular', async (req, res) => {
+    sendPage(res, await modelSearch.popular(decodeCursor(req.query.cursor)));
+  });
+
   router.get('/', async (req, res) => {
     const query = searchQuery.safeParse(typeof req.query.q === 'string' ? req.query.q.replace(/\s+/g, ' ') : '');
     if (!query.success) throw new HttpError(400, t('searchQuery', QUERY_MIN_LENGTH, QUERY_MAX_LENGTH));
     const cursor = decodeCursor(req.query.cursor);
-    const { next, ...page } = await modelSearch.search(query.data, cursor);
-    const body: ModelSearchResponse = { ...page, nextCursor: next ? encodeCursor(next) : null };
-    res.set('Cache-Control', 'private, max-age=300').json(body);
+    sendPage(res, await modelSearch.search(query.data, cursor));
   });
   return router;
 }

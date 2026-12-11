@@ -167,4 +167,17 @@ describe('localized customer UI', () => {
     const polish = createTranslator('pl');
     expect([1, 3, 12].map((count) => polish('{count} results', { count }))).toEqual(['1 wynik', '3 wyniki', '12 wyników']);
   });
+  it('renders the popular models page in Polish', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      query: '', results: [], nextCursor: null,
+      sources: [{ source: 'printables', label: 'Printables', status: 'ok', count: 0, total: null, hasMore: false, searchUrl: 'https://www.printables.com/model' }],
+    })));
+    const { PopularModelsPage } = await import('../pages/PopularModelsPage');
+    const { LastOrderProvider } = await import('../store/LastOrderContext');
+    await act(async () => root.render(<LastOrderProvider><PopularModelsPage /></LastOrderProvider>));
+    expect(container.querySelector('h1')?.textContent).toBe('Najpopularniejsze modele tego tygodnia');
+    expect(container.querySelector('.model-sources')?.textContent).toContain('najbardziej lubiane w ostatnich 7 dniach');
+    expect(container.querySelector('.model-sources')?.textContent).toContain('Przeglądaj Printables');
+    expect(container.textContent).toContain('Brak popularnych modeli do wyświetlenia.');
+  });
 });

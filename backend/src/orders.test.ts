@@ -29,7 +29,7 @@ beforeEach(async () => {
   // Requests are limited per app, and these tests make many.
   app = createApp({
     db, adminToken: TOKEN,
-    modelSearch: { search: vi.fn(), projectFromUrl: () => null, project, downloadFile: vi.fn() },
+    modelSearch: { search: vi.fn(), popular: vi.fn(), projectFromUrl: () => null, project, downloadFile: vi.fn() },
     mailer: {
       transport: 'smtp', from: 'shop@example.com',
       async send(message) {

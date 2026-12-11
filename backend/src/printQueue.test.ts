@@ -20,7 +20,7 @@ beforeAll(async () => {
   ({ storage: db, stop } = await openTestStorage('print-queue'));
   app = createApp({
     db, adminToken: TOKEN,
-    modelSearch: { search: vi.fn(), projectFromUrl: () => null, project: vi.fn(), downloadFile: vi.fn() },
+    modelSearch: { search: vi.fn(), popular: vi.fn(), projectFromUrl: () => null, project: vi.fn(), downloadFile: vi.fn() },
     mailer: {
       transport: 'smtp', from: 'shop@example.com',
       async send(message) {

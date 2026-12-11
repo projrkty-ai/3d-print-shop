@@ -6,6 +6,7 @@ import { CustomPrintPage } from './pages/CustomPrintPage';
 import { FavoritesPage } from './pages/FavoritesPage';
 import { ModelSearchPage } from './pages/ModelSearchPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { PopularModelsPage } from './pages/PopularModelsPage';
 import { ProductPage } from './pages/ProductPage';
 import { ReadyToPrintPage } from './pages/ReadyToPrintPage';
 import { TrackOrderPage } from './pages/TrackOrderPage';
@@ -31,6 +32,7 @@ export function App() {
               <Route path="print-your-model" element={<CustomPrintPage />} />
               <Route path="cart" element={<CartPage />} />
               <Route path="search" element={<ModelSearchPage />} />
+              <Route path="popular" element={<PopularModelsPage />} />
               <Route path="print-on-demand" element={<ReadyToPrintPage />} />
               {/* The tab's former address. */}
               <Route path="ready-to-print" element={<Navigate to="/print-on-demand" replace />} />

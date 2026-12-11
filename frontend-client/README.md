@@ -62,6 +62,12 @@ remain unchanged. Never configure an admin secret in this application.
   `nextCursor`) and disappears at the end; a failed load keeps the loaded results and can be
   retried, and a site that fails midway is marked "couldn't load more". Thumbnails load from
   the sites' image servers without a referrer and fall back to a placeholder.
+- `/popular` (**Popular** in the header) lists the most popular models of the last 7 days
+  on the same sites (`GET /model-search/popular`), with the same cards, license note, **Load more
+  results** and order box as the search. Both pages share `src/components/ModelListing.tsx`. The line
+  above the results says how each site ranks its models (Printables: most liked in the last 7 days;
+  MakerWorld and Thingiverse: the most downloaded/popular models published this week) instead
+  of a result count.
 - Ordering a found project happens in two steps.
   1. A sticky **Order a project** box on the right of the results (below them on narrow
      screens) previews the last clicked result, or a pasted link to a model page on any of the

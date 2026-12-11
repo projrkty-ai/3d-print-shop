@@ -38,6 +38,9 @@ export function Layout() {
           <NavLink to="/" end>
             {t("Shop")}
           </NavLink>
+          <NavLink to="/popular">
+            {t("Popular")}
+          </NavLink>
           <NavLink to="/print-your-model">
             {t("Print your model")}
           </NavLink>

@@ -811,5 +811,16 @@
   "Waiting for a quote": "Oczekuje na wycenę",
   "No price was set": "Nie ustalono ceny",
   "We are reviewing your models and will email you a price before anything is printed.": "Sprawdzamy Twoje modele i przed rozpoczęciem druku wyślemy Ci cenę e-mailem.",
-  "This order was placed by your earlier attempt. Later changes are not part of it; contact us to change the order, or order again.": "To zamówienie zostało złożone przy poprzedniej próbie. Nie obejmuje późniejszych zmian; skontaktuj się z nami, aby je zmienić, lub zamów ponownie."
+  "This order was placed by your earlier attempt. Later changes are not part of it; contact us to change the order, or order again.": "To zamówienie zostało złożone przy poprzedniej próbie. Nie obejmuje późniejszych zmian; skontaktuj się z nami, aby je zmienić, lub zamów ponownie.",
+  "Popular": "Popularne",
+  "Most popular models this week": "Najpopularniejsze modele tego tygodnia",
+  "What makers like and download most on Thingiverse, Printables and MakerWorld right now. Pick a model and we’ll print it for you.": "Modele, które twórcy najchętniej teraz polubiają i pobierają w Thingiverse, Printables i MakerWorld. Wybierz model, a my go wydrukujemy.",
+  "most liked in the last 7 days": "najbardziej lubiane w ostatnich 7 dniach",
+  "new this week, most downloaded": "nowe w tym tygodniu, najczęściej pobierane",
+  "new this week, most popular": "nowe w tym tygodniu, najpopularniejsze",
+  "couldn't be loaded right now": "nie można teraz wczytać",
+  "Browse {site}": "Przeglądaj {site}",
+  "Loading this week’s popular models…": "Wczytywanie popularnych modeli tego tygodnia…",
+  "No popular models to show right now.": "Brak popularnych modeli do wyświetlenia.",
+  "Could not load the popular models.": "Nie udało się wczytać popularnych modeli."
 }

@@ -167,6 +167,7 @@ Admin requests use `Authorization: Bearer <ADMIN_TOKEN>`.
 | POST | `/shared-configurations` | Creates a seven-day link to a configured product |
 | GET | `/shared-configurations/:id` | Public: the configuration of an unexpired link |
 | GET | `/model-search?q=&cursor=` | Public search of Thingiverse, Printables and MakerWorld (see below) |
+| GET | `/model-search/popular?cursor=` | Public: the most popular models of the last 7 days on the same sites (see below) |
 | GET | `/model-search/project?url=` or `?source=&id=` | Public: an external project with its files |
 | GET | `/settings/pricing` | Admin: hourly rate, handling fee, filament prices (defaults until saved) |
 | PUT | `/settings/pricing` | Admin changes the shop-wide pricing rates |
@@ -882,6 +883,25 @@ descriptions for 24 hours), which also limits traffic to the sites.
 `MODEL_SEARCH_SOURCES` (comma-separated, default all three) limits the searched sites; an
 empty value disables the search. Unknown names fail on startup. Results belong to their
 designers and carry their own licenses; the shop only links to the original pages.
+
+### Most popular models this week
+
+`GET /api/model-search/popular[?cursor=…]` lists the most popular models of the last 7 days on the
+same sites, with the same response, paging, interleaving, filtering and per-site status as the search
+(`query` is empty and `searchUrl` opens the site's own model list). `MODEL_SEARCH_SOURCES` and
+`THINGIVERSE_TOKEN` apply as well. Each site ranks by its own measure, so positions are not
+comparable between sites:
+
+| Site | Models | Request |
+|---|---|---|
+| Printables | Any age, by likes received in the last 7 days | GraphQL `morePrints`, `ordering: "-likes_count_7_days"` |
+| MakerWorld | Published in the last 7 days, by downloads | search endpoints with `orderBy=downloadCount&designCreateSince=7` |
+| Thingiverse | Posted in the last 7 days, by the site's popularity | `GET /search/?sort=popular&posted_after=now-7d` |
+
+Successful answers are cached in memory for an hour per site and page. The Printables and
+MakerWorld requests are undocumented, like those of the search. MakerWorld sometimes answers servers
+with a browser check; it is then reported as `error`.
+The Thingiverse request has not been checked against the live API yet (it needs a token).
 
 ### Project pages and project orders
 

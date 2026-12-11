@@ -3340,8 +3340,6 @@ textarea {
   align-items: center;
 }
 
-@media (max-width: 1280px) {
-  .header {
-    flex-wrap: wrap;
-  }
+.header {
+  flex-wrap: wrap;
 }

@@ -53,6 +53,18 @@ const VARIANTS: Variant[] = [
   },
 ];
 
+/** The website's model list, by likes in the last 7 days. It reports no total. */
+const POPULAR: Variant = {
+  query: `query PopularModels($limit: Int!, $cursor: String, $ordering: String) {
+  result: morePrints(limit: $limit, cursor: $cursor, ordering: $ordering) { items { ${MODEL_FIELDS} nsfw } cursor }
+}`,
+  variables: (position) => ({ cursor: position?.cursor ?? null, ordering: '-likes_count_7_days' }),
+  read: (data) => isRecord(data.result) && Array.isArray(data.result.items)
+    ? { items: data.result.items, total: null, cursor: data.result.cursor }
+    : null,
+  cursor: true,
+};
+
 const DOMAINS = ['printables.com'];
 
 /** Files are the `stls` list of a print; older and newer schemas may lack the license or the list. */
@@ -82,6 +94,11 @@ const modelUrl = (id: string, slug: unknown) => {
   const safeSlug = typeof slug === 'string' && /^[A-Za-z0-9-]{1,200}$/.test(slug) ? slug : '';
   return `https://www.printables.com/model/${safeSlug ? `${id}-${safeSlug}` : id}`;
 };
+
+/** The messages of a GraphQL error answer, or an empty string. */
+const graphqlErrors = (body: unknown) =>
+  (isRecord(body) && Array.isArray(body.errors) ? body.errors : [])
+    .map((error) => (isRecord(error) ? error.message : '')).filter(Boolean).join('; ');
 
 function toResult(hit: unknown): ModelSearchResult | null {
   if (!isRecord(hit) || isNsfw(hit)) return null;
@@ -141,9 +158,7 @@ export function printablesProvider({ fetch: fetchFn = fetch }: { fetch?: FetchFn
           });
           const print = isRecord(body) && isRecord(body.data) && isRecord(body.data.print) ? body.data.print : null;
           if (print) return toProject(id, print);
-          const errors = isRecord(body) && Array.isArray(body.errors) ? body.errors : [];
-          const message = errors.map((error) => (isRecord(error) ? error.message : '')).filter(Boolean).join('; ');
-          lastError = new UpstreamError(`Printables GraphQL: ${message || 'no print in response'}`);
+          lastError = new UpstreamError(`Printables GraphQL: ${graphqlErrors(body) || 'no print in response'}`);
         } catch (error) {
           if (signal.aborted) throw error;
           lastError = error;
@@ -213,11 +228,21 @@ export function printablesProvider({ fetch: fetchFn = fetch }: { fetch?: FetchFn
           preferred = index;
           return toPage(page, index, variant, position, limit);
         }
-        const errors = isRecord(body) && Array.isArray(body.errors) ? body.errors : [];
-        const message = errors.map((error) => (isRecord(error) ? error.message : '')).filter(Boolean).join('; ');
-        lastError = new UpstreamError(`Printables GraphQL: ${message || 'no search results field'}`);
+        lastError = new UpstreamError(`Printables GraphQL: ${graphqlErrors(body) || 'no search results field'}`);
       }
       throw lastError;
+    },
+    popularUrl: 'https://www.printables.com/model',
+    async popular({ limit, signal, position }) {
+      const body = await fetchJson(fetchFn, GRAPHQL_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ operationName: 'PopularModels', query: POPULAR.query, variables: { limit, ...POPULAR.variables(position) } }),
+        signal,
+      });
+      const page = isRecord(body) && isRecord(body.data) ? POPULAR.read(body.data) : null;
+      if (!page) throw new UpstreamError(`Printables GraphQL: ${graphqlErrors(body) || 'no popular models field'}`);
+      return toPage(page, 0, POPULAR, position, limit);
     },
   };
 }

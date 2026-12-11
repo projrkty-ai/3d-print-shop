@@ -65,7 +65,7 @@ Tests pin English; maintain dedicated Polish coverage when adding messages.
 
 Fixtures and seed data support tests; runtime products and model files come from the API.
 
-Keep `/print-your-model`, `/search` and Print on Demand alongside the catalog and cart,
+Keep `/print-your-model`, `/search`, `/popular` and Print on Demand alongside the catalog and cart,
 including the legacy ready-to-print redirect. Catalog, upload, external-project and
 Print on Demand submissions use the unified order contract (`POST /orders` with `source`) while
 retaining their source-specific drafts and models. Custom uploads use `CustomPrintContext` and

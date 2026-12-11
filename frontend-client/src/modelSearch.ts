@@ -22,11 +22,12 @@ export interface ModelSearchSource {
   total: number | null;
   /** Whether `nextCursor` continues this source. */
   hasMore: boolean;
-  /** The same search on the source's website. */
+  /** The same search (or the popular models) on the source's website. */
   searchUrl: string;
 }
 
 export interface ModelSearchResponse {
+  /** Empty for the popular models. */
   query: string;
   results: ModelSearchResult[];
   /** Sources searched for this page (the first page lists every source). */

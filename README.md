@@ -112,7 +112,7 @@ output directory for inspecting regenerated assets without overwriting bundled f
   and `/models` to the backend. Development and preview servers already do this using
   their own `API_PROXY_TARGET`.
 - Never put `ADMIN_TOKEN` in any `VITE_*` variable: frontend environment values are public.
-- The storefront's model search (Thingiverse, Printables, MakerWorld) runs through the backend;
+- The storefront's model search and weekly popular models (Thingiverse, Printables, MakerWorld) run through the backend;
   set `THINGIVERSE_TOKEN` there to include Thingiverse. See `backend/README.md`.
 
 Feature and API details are documented separately in each application's README.
@@ -142,7 +142,7 @@ scale range, a shop texture or their own picture, and raised 3D lettering. Order
 of all of it for the workshop.
 
 The storefront supports catalog customization, printing customers' own STL/3MF files,
-external model search and Print on Demand projects. All of these are **one kind of order**: the
+external model search, this week's popular models and Print on Demand projects. All of these are **one kind of order**: the
 same statuses (received → quoted → accepted → paid → in queue → printing → done → shipped →
 delivered, or rejected / cancelled), price rules (fixed when ordering, or quoted by the shop), per-item measurements,
 processing, log book, status emails and admin pages (**Orders**); only the source of the models

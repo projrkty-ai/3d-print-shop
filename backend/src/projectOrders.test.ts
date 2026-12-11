@@ -33,7 +33,7 @@ const details: ProjectDetails = {
 
 beforeAll(async () => {
   ({ storage: db, stop } = await openTestStorage('project-orders'));
-  app = createApp({ db, adminToken: TOKEN, modelSearch: { search: vi.fn(), projectFromUrl: () => null, project, downloadFile } });
+  app = createApp({ db, adminToken: TOKEN, modelSearch: { search: vi.fn(), popular: vi.fn(), projectFromUrl: () => null, project, downloadFile } });
 }, 120_000);
 afterAll(async () => {
   await stop?.();
