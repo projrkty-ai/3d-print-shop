@@ -237,6 +237,40 @@ describe('MakerWorld', () => {
     expect(more.next).toEqual({ variant: 1, offset: 4 });
   });
 
+  it('does not trust an empty fallback and returns to the main endpoint once it answers', async () => {
+    let blocked = true;
+    const { fetch, calls } = fakeFetch((url) => {
+      if (url.pathname.endsWith('/design')) return Response.json({ total: 0, hits: [] });
+      return blocked ? new Response('', { status: 403 }) : Response.json({ total: 2, hits });
+    });
+    const provider = makerWorldProvider({ fetch });
+    await expect(provider.search('benchy', options(null, 2))).rejects.toThrow('HTTP 403');
+    await expect(provider.popular(options(null, 2))).rejects.toThrow('HTTP 403');
+    blocked = false;
+    calls.length = 0;
+    expect((await provider.search('benchy', options(null, 2))).total).toBe(2);
+    expect(calls.map((call) => call.url.pathname)).toEqual(['/api/v1/search-service/select/design2']);
+  });
+
+  it('starts new lists with the main endpoint after the fallback answered', async () => {
+    let blocked = true;
+    const { fetch, calls } = fakeFetch((url) => (blocked && url.pathname.endsWith('/design2')
+      ? new Response('', { status: 403 })
+      : Response.json({ total: 2, hits })));
+    const provider = makerWorldProvider({ fetch });
+    await provider.search('benchy', options(null, 2));
+    blocked = false;
+    calls.length = 0;
+    await provider.search('vase', options(null, 2));
+    expect(calls.map((call) => call.url.pathname)).toEqual(['/api/v1/search-service/select/design2']);
+  });
+
+  it('reports no results when the main endpoint finds nothing', async () => {
+    const { fetch, calls } = fakeFetch(() => Response.json({ total: 0, hits: [] }));
+    expect(await makerWorldProvider({ fetch }).search('qqqq', options())).toEqual({ results: [], total: 0, next: null });
+    expect(calls).toHaveLength(1);
+  });
+
   it('ends at the total and fails when no endpoint returns search hits', async () => {
     const { fetch } = fakeFetch(() => Response.json({ data: { totalCount: 3, list: hits } }));
     expect(await makerWorldProvider({ fetch }).search('benchy', options({ variant: 0, offset: 1 }, 2))).toMatchObject({ total: 3, next: null });

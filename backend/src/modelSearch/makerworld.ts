@@ -86,23 +86,24 @@ interface Options {
 }
 
 export function makerWorldProvider({ fetch: fetchFn = fetch, token }: Options = {}): ModelSearchProvider {
-  /** The endpoint that last answered; new lists start with it. */
-  let preferred = 0;
-
-  /** One page of designs matching the filter. */
+  /**
+   * One page of designs matching the filter. New lists always start with the first endpoint: the fallback
+   * can answer every request with an empty list, so it must not replace the first one for good.
+   */
   async function list(filter: Record<string, string>, { limit, signal, position }: ProviderSearchOptions): Promise<ProviderPage> {
     const offset = position?.offset ?? 0;
     const params = new URLSearchParams({ ...filter, limit: String(limit), offset: String(offset) });
     // Later pages continue with the endpoint that answered the first one.
-    const order = position ? [position.variant ?? 0] : [preferred, ...ENDPOINTS.keys()].filter((index, i, all) => all.indexOf(index) === i);
+    const order = position ? [position.variant ?? 0] : [...ENDPOINTS.keys()];
     let lastError: unknown = new UpstreamError('Unexpected MakerWorld search response');
     for (const index of order) {
       const endpoint = ENDPOINTS[index];
       if (!endpoint) break;
       try {
         const page = pageOf(await fetchJson(fetchFn, `${endpoint}?${params}`, { signal }));
+        // "Nothing found" from the fallback proves nothing: report why the first endpoint failed instead.
+        if (page && !position && index > 0 && page.hits.length === 0) continue;
         if (page) {
-          preferred = index;
           const loaded = offset + page.hits.length;
           return {
             results: page.hits.map(toResult).filter((result): result is ModelSearchResult => result !== null).slice(0, limit),

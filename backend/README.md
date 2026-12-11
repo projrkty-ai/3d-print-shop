@@ -876,7 +876,8 @@ descriptions for 24 hours), which also limits traffic to the sites.
   time); mind the API's rate limits.
 - **Printables** and **MakerWorld** have no documented public API. The integration calls the
   same endpoints their websites use (Printables GraphQL `searchPrints2`, falling back to
-  `searchPrints`; MakerWorld `search-service/select/design2`, falling back to `design`). These
+  `searchPrints`; MakerWorld `search-service/select/design2`, falling back to `design`, whose empty
+  answers are not trusted because it can return nothing for every search). These
   can change or block server traffic without notice; the source is then reported as `error`
   and the storefront links to the search on that site. Adapters are in `src/modelSearch/`.
 
